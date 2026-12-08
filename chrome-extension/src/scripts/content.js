@@ -144,19 +144,23 @@
     return Date.now() + brokerClockOffset;
   }
 
-  function getEffectiveTimeframeSeconds() {
-    const tf = (currentTimeframe || '1m').toLowerCase();
-    if (tf === '5s') return 5;
-    if (tf === '10s') return 10;
-    if (tf === '15s') return 15;
-    if (tf === '30s') return 30;
-    if (tf === '1m') return 60;
-    if (tf === '2m') return 120;
-    if (tf === '5m') return 300;
-    if (tf === '15m') return 900;
-    if (tf === '30m') return 1800;
-    if (tf === '1h') return 3600;
+  function getTimeframeSeconds(tf) {
+    const norm = (tf || '1m').toLowerCase();
+    if (norm === '5s') return 5;
+    if (norm === '10s') return 10;
+    if (norm === '15s') return 15;
+    if (norm === '30s') return 30;
+    if (norm === '1m') return 60;
+    if (norm === '2m') return 120;
+    if (norm === '5m') return 300;
+    if (norm === '15m') return 900;
+    if (norm === '30m') return 1800;
+    if (norm === '1h') return 3600;
     return (botSettings.tradeDuration || 60);
+  }
+
+  function getEffectiveTimeframeSeconds() {
+    return getTimeframeSeconds(currentTimeframe);
   }
 
   function getCandleTimeRemaining() {
@@ -569,7 +573,7 @@
     const p = parseFloat(price);
     if (isNaN(p) || p <= 0) return;
     recordLivePairPrice(pair, p);
-    const tickTs = (typeof ts === 'number' && ts > 1e9) ? (ts < 1e11 ? ts * 1000 : ts) : Date.now();
+    const tickTs = (typeof ts === 'number' && ts > 1e9) ? (ts < 1e11 ? ts * 1000 : ts) : getBrokerNow();
     const tfSec = getEffectiveTimeframeSeconds();
     const tfMs = tfSec * 1000;
     const candleBucket = Math.floor(tickTs / tfMs) * tfMs;
@@ -908,23 +912,26 @@
     return (x % 100000) / 100000.0;
   }
 
-  function buildCandleWindowForPair(pair, count = 2880) {
+  function buildCandleWindowForPair(pair, count = 120) {
     if (!pair) return [];
     const state = extractLivePageMarketState();
     const livePrice = state.price;
+    const brokerNow = getBrokerNow();
+    const tfMs = getEffectiveTimeframeSeconds() * 1000;
     if (livePrice) {
-      aggregateTickToCandle(pair, livePrice, Date.now());
+      aggregateTickToCandle(pair, livePrice, brokerNow);
     }
 
     const targetPrice = livePrice || getBasePriceForPair(pair);
     const decimals = getDecimalsForPrice(pair, targetPrice);
 
-    // Track the live active forming candle
+    // Track the live active forming candle using dynamic timeframe bucket
     let curCandle = pairTickCandles[pair];
+    const activeBucket = Math.floor(brokerNow / tfMs) * tfMs;
     if (!curCandle || !Number.isFinite(curCandle.open)) {
       curCandle = {
-        bucket: Math.floor(Date.now() / 60000) * 60000,
-        timestamp: Date.now(),
+        bucket: activeBucket,
+        timestamp: brokerNow,
         open: targetPrice,
         high: targetPrice,
         low: targetPrice,
@@ -963,7 +970,7 @@
     }
 
     const stepMs = getEffectiveTimeframeSeconds() * 1000;
-    const currentStep = Math.floor(Date.now() / (stepMs / 10));
+    const currentStep = Math.floor(brokerNow / Math.max(1000, stepMs / 10));
     const startStep = currentStep - synthCount;
     const freq1 = 12.5 + (pairHash % 7) * 0.6;
     const freq2 = 35.0 + ((pairHash >> 4) % 9) * 0.8;
@@ -974,7 +981,7 @@
     let p = anchorPrice;
     const anchorTime = existing.length > 0
       ? (Number(existing[0].timestamp instanceof Date ? existing[0].timestamp.getTime() : new Date(existing[0].timestamp).getTime()))
-      : Date.now();
+      : brokerNow;
 
     for (let idx = 1; idx <= synthCount; idx++) {
       const t = startStep + idx;
@@ -1105,18 +1112,24 @@
         lastCanvasPrice = null;
         activeCandlePrediction = null;
         pendingNextCandlePrediction = null;
-        showOverlayNotice(`🔍 Pair switched to ${currentPair} — Preparing prediction...`);
-        setTimeout(() => fetchSignalForActivePair(true), 180);
+        showOverlayNotice(`🔍 Pair switched to ${currentPair}`);
+        if (isRunning) {
+          setTimeout(() => fetchSignalForActivePair(true), 180);
+        } else {
+          updateLockedOverlayDisplay();
+        }
       }
 
       const detectedTf = detectActiveTimeframeFromPage();
       if (detectedTf && detectedTf !== currentTimeframe) {
-        switchTimeframe(detectedTf, true);
+        switchTimeframe(detectedTf, isRunning);
       }
     };
 
     pairWatcherTimer = setInterval(checkStateSwitch, 600);
-    document.addEventListener('click', (e) => {
+    if (!startPairSwitchWatcher._clickAttached) {
+      startPairSwitchWatcher._clickAttached = true;
+      document.addEventListener('click', (e) => {
       if (teardownIfOrphaned()) return;
       const clickedEl = e.target;
       if (clickedEl && clickedEl.textContent) {
@@ -1130,9 +1143,10 @@
           }, 150);
         }
       }
-      setTimeout(checkStateSwitch, 250);
-      setTimeout(checkStateSwitch, 700);
-    }, true);
+        setTimeout(checkStateSwitch, 250);
+        setTimeout(checkStateSwitch, 700);
+      }, true);
+    }
   }
 
   // ── 5. Fetch AI Prediction for Currently Selected Pair ─────────────────────
@@ -1268,6 +1282,8 @@
     }
     const entryPrice = pred.entry_price;
     const targetPair = pred.pair || currentPair;
+    const predTfSec = getTimeframeSeconds(pred.timeframe || currentTimeframe);
+    const predTfMs = predTfSec * 1000;
 
     // ── 1. Resolve the true close price of the completed candle ──────────────
     // Strictly isolate by the prediction's specific pair to prevent cross-asset tab bleed
@@ -1275,16 +1291,14 @@
     let sourceLabel = 'unknown';
 
     // a) Most recent completed candle in targetPair's buffer
-    const candleBuf = (typeof getCandleBufferForPair === 'function')
-      ? getCandleBufferForPair(targetPair)
-      : (pairCandleBuffers[targetPair] || []);
+    const candleBuf = pairCandleBuffers[targetPair] || [];
 
     if (candleBuf && candleBuf.length >= 1) {
       const latestBufCandle = candleBuf[candleBuf.length - 1];
       const bufTs = Number(latestBufCandle.timestamp instanceof Date
         ? latestBufCandle.timestamp.getTime()
         : new Date(latestBufCandle.timestamp).getTime());
-      if (Math.abs(bufTs - completedBucket) < 75000) {
+      if (Math.abs(bufTs - completedBucket) <= Math.max(5000, predTfMs * 0.6)) {
         closePrice = Number(latestBufCandle.close);
         sourceLabel = 'pair_candle_buffer';
       }
@@ -1292,11 +1306,9 @@
 
     // b) pairTickCandle aggregated close for targetPair ONLY
     if (!Number.isFinite(closePrice) || closePrice <= 0) {
-      const tc = (typeof getTickCandleForPair === 'function')
-        ? getTickCandleForPair(targetPair)
-        : pairTickCandles[targetPair];
+      const tc = pairTickCandles[targetPair];
       if (tc && Number.isFinite(tc.close) && tc.close > 0) {
-        const tcBucket = Math.floor(tc.bucket / 60000) * 60000;
+        const tcBucket = Math.floor(tc.bucket / predTfMs) * predTfMs;
         if (tcBucket === completedBucket) {
           closePrice = tc.close;
           sourceLabel = 'pair_tick_candle';
@@ -1373,7 +1385,7 @@
         exit_price: closePrice,
         result: result,
         confidence: pred.confidence || 70,
-        duration: pred.recommended_duration || 60
+        duration: pred.recommended_duration || predTfSec || 60
       }
     }, (resp) => {
       console.log('[AI Bot] Saved candle outcome to learning memory:', resp);
@@ -1416,6 +1428,10 @@
 
     if (countdownTimer) clearInterval(countdownTimer);
     if (analysisTimer) { clearInterval(analysisTimer); analysisTimer = null; }
+
+    // Align initial completed-candle tracker so the first tick doesn't trigger a spurious evaluation
+    const initTimeInfo = getCandleTimeRemaining();
+    lastCompletedMinuteBucket = initTimeInfo.bucket;
 
     // Initial fetch to prepare prediction for the upcoming candle
     fetchSignalForActivePair(true);
@@ -1466,8 +1482,9 @@
           if (botSettings.soundEnabled !== false && activeCandlePrediction.direction !== 'WAIT') {
             playSignalSound(activeCandlePrediction.direction);
           }
-        } else if (lastSignal && currentPair && lastSignal.timestamp && (Date.now() - new Date(lastSignal.timestamp).getTime() <= (tInfo.tfMs * 1.5))) {
-          // Only reuse lastSignal if it is genuinely FRESH (within 1.5 candle periods)
+        } else if (lastSignal && !lastSignal._consumedForCandle && currentPair && lastSignal.timestamp && (Date.now() - new Date(lastSignal.timestamp).getTime() <= (tInfo.tfMs * 1.5))) {
+          // Only reuse lastSignal once if it is genuinely FRESH (within 1.5 candle periods)
+          lastSignal._consumedForCandle = true;
           activeCandlePrediction = {
             pair: currentPair,
             direction: lastSignal.signal,
@@ -1510,8 +1527,10 @@
 
         // 3. Evaluate completed candle outcome with delay so tick buffer
         //    captures the boundary tick before reading outcome
-        const evalThreshold = tInfo.tfMs + 10000;
-        if (completedPrediction && (completedPrediction.candleStartBucket === justCompletedBucket || Math.abs(completedPrediction.candleStartBucket - justCompletedBucket) <= evalThreshold)) {
+        const completedTfMs = completedPrediction ? (getTimeframeSeconds(completedPrediction.timeframe || currentTimeframe) * 1000) : tInfo.tfMs;
+        const evalThreshold = completedTfMs + 10000;
+        if (completedPrediction && !completedPrediction._evaluated && (completedPrediction.candleStartBucket === justCompletedBucket || Math.abs(completedPrediction.candleStartBucket - justCompletedBucket) <= evalThreshold)) {
+          completedPrediction._evaluated = true;
           const predSnapshot = completedPrediction; // freeze reference
           const hintAtBoundary = exitPHint;
           const outcomeDelayMs = Math.min(1500, Math.max(400, Math.floor(tInfo.tfMs * 0.1)));
@@ -1540,6 +1559,7 @@
     isRunning = false;
     if (analysisTimer) { clearInterval(analysisTimer); analysisTimer = null; }
     if (countdownTimer) { clearInterval(countdownTimer); countdownTimer = null; }
+    if (pairWatcherTimer) { clearInterval(pairWatcherTimer); pairWatcherTimer = null; }
     safeStorageSet({ botRunning: false });
     updateOverlayRunningState(false);
     showOverlayNotice('⏹ Bot Paused');
@@ -1629,16 +1649,50 @@
       <div class="ov-body">
         <!-- 1. Prediction & 2. Duration -->
         <div class="ov-prediction-card">
-          <div class="ov-section-label" id="ov-section-label">${isRunning ? 'NEXT CANDLE PREDICTION' : 'AI BOT STATUS'}</div>
-          <div class="ov-signal ${isRunning ? '' : 'stopped'}" id="ov-signal">${isRunning ? '🔍 SCANNING...' : '⏹ BOT STOPPED'}</div>
-          <div class="ov-pred-action" id="ov-pred-action">${isRunning ? 'Analyzing pair...' : 'Bot paused • Click "▶ START AI BOT" to activate'}</div>
-          <div class="ov-expiry-badge" id="ov-expiry-badge" style="${isRunning ? '' : 'background:rgba(255,193,7,0.12);border-color:rgba(255,193,7,0.3);color:#ffc107;'}">⏱️ DURATION: ${(currentTimeframe || '1m').toUpperCase()} (${getTfSeconds(currentTimeframe)}s)${isRunning ? '' : ' • STOPPED'}</div>
+          <div class="ov-section-label" id="ov-section-label">NEXT CANDLE PREDICTION</div>
+          <div class="ov-signal" id="ov-signal">🔍 SCANNING...</div>
+          <div class="ov-pred-action" id="ov-pred-action">Analyzing pair...</div>
+          <div class="ov-expiry-badge" id="ov-expiry-badge">⏱️ DURATION: ${(currentTimeframe || '1m').toUpperCase()} (${getEffectiveTimeframeSeconds()}s)</div>
         </div>
+
+        <div class="ov-conf-row">
+          <span>Confidence</span>
+          <div class="ov-conf-bar"><div class="ov-conf-fill" id="ov-conf-fill"></div></div>
+          <span id="ov-conf-val">0.0%</span>
+        </div>
+
+        <div class="ov-meta-row">
+          <span id="ov-latency">--</span>
+          <span class="ov-candle-count" id="ov-candle-count">Analysis: --</span>
+        </div>
+
+        <div class="ov-indicator-pills" id="ov-indicator-pills"></div>
 
         <!-- 3. Which Pair & 4. Live Price -->
         <div class="ov-pair-row">
           <span class="ov-pair" id="ov-pair">${currentPair || 'EUR/USD (OTC)'}</span>
           <span class="ov-price-badge" id="ov-price-badge">--</span>
+        </div>
+
+        <!-- Live Candle Card -->
+        <div class="ov-candle-card">
+          <div class="ov-candle-top">
+            <span class="ov-candle-state" id="ov-candle-state">⏳ LIVE BAR</span>
+            <span class="ov-candle-timer" id="ov-candle-timer">--</span>
+          </div>
+          <div class="ov-candle-ohlc" id="ov-candle-ohlc">O: -- | H: -- | L: -- | C: --</div>
+          <div class="ov-candle-pos" id="ov-candle-pos">Position: Monitoring live feed...</div>
+          <div class="ov-candle-pos" id="ov-candle-remaining">⏳ Calculating countdown...</div>
+        </div>
+
+        <!-- Candlestick Pattern Recognizer -->
+        <div class="ov-pattern-card">
+          <div class="ov-pattern-header">
+            <span class="ov-pattern-title">🕯️ CANDLESTICK PATTERN</span>
+            <span class="ov-pattern-badge neutral" id="ov-pattern-badge">⚪ NEUTRAL</span>
+          </div>
+          <div class="ov-pattern-name" id="ov-pattern-name">Normal Price Action</div>
+          <div class="ov-pattern-desc" id="ov-pattern-desc">Scanning chart structure & order flow...</div>
         </div>
 
         <!-- Dynamic Timeframe Selector Bar (Synchronized with Quotex Chart) -->
@@ -1650,6 +1704,7 @@
           <button type="button" class="ov-tf-btn ${currentTimeframe === '1m' ? 'active' : ''}" data-tf="1m">1m</button>
           <button type="button" class="ov-tf-btn ${currentTimeframe === '2m' ? 'active' : ''}" data-tf="2m">2m</button>
           <button type="button" class="ov-tf-btn ${currentTimeframe === '5m' ? 'active' : ''}" data-tf="5m">5m</button>
+          <button type="button" class="ov-tf-btn ${currentTimeframe === '15m' ? 'active' : ''}" data-tf="15m">15m</button>
         </div>
 
         <!-- 5. Rescan & 6. Stop Controls -->
@@ -1657,6 +1712,8 @@
           <button type="button" class="ov-scan-big-btn" id="ov-scan-now-btn">🔍 SCAN SELECTED PAIR NOW</button>
           <button type="button" class="ov-bot-toggle-btn ${isRunning ? 'btn-stop' : 'btn-start'}" id="ov-toggle-bot-btn">${isRunning ? '⏹ STOP AI BOT' : '▶ START AI BOT'}</button>
         </div>
+
+        <div class="ov-reasons" id="ov-reasons"></div>
 
         <!-- 7. AI Candle Prediction & Learning -->
         <div class="ov-learning-card" id="ov-learning-card">
@@ -1779,7 +1836,7 @@
       entry_price: pred ? (pred.entry_price || currentPrice) : currentPrice,
       pair: currentPair,
       timeframe: currentTimeframe || '1m',
-      candles_analyzed: (lastSignal && lastSignal.candles_analyzed) ? lastSignal.candles_analyzed : 2880,
+      candles_analyzed: (lastSignal && lastSignal.candles_analyzed) ? lastSignal.candles_analyzed : (buildCandleWindowForPair(currentPair, 120).length || 0),
       indicators: pred ? pred.indicators : null,
       pattern: pred ? (pred.pattern || pred.detected_pattern) : null,
       detected_pattern: pred ? (pred.detected_pattern || pred.pattern) : null,
@@ -1846,11 +1903,6 @@
     });
 
     if (!signalEl) return;
-
-    if (!isRunning) {
-      updateOverlayRunningState(false);
-      return;
-    }
 
     // Check whether we have an active locked candle running for this minute
     const isCandleActive = Boolean(activeCandlePrediction && activeCandlePrediction.candleStartBucket === currentMinuteBucket);
@@ -1955,15 +2007,10 @@
     }
     if (candleRemainingEl) {
       if (secs <= 5) {
-        candleRemainingEl.innerHTML = `<span style="color:#ff1744; font-weight:900;">🚨 Present candle closing in <b>${clockStr}</b>! Next starts at ${nxtStr}:00</span>`;
+        candleRemainingEl.innerHTML = `<span style="color:#ff1744; font-weight:900;">🚨 Closing in <b>${clockStr}</b> • Next at ${nxtStr}</span>`;
       } else {
-        candleRemainingEl.innerHTML = `<span style="color:#00d4ff;">⏳ Present candle: <b>${clockStr}</b> remaining until ${nxtStr}</span>`;
+        candleRemainingEl.innerHTML = `<span style="color:#00d4ff;">⏳ TF: ${(currentTimeframe || '1m').toUpperCase()} • <b>${clockStr}</b> left until ${nxtStr}</span>`;
       }
-    }
-
-    const ovCountdownEl = overlayElement.querySelector('#ov-countdown');
-    if (ovCountdownEl) {
-      ovCountdownEl.textContent = `Bar: ${clockStr} | TF: ${currentTimeframe || '1m'}`;
     }
 
     // Pair & Price
@@ -2043,22 +2090,18 @@
     updateLockedOverlayDisplay();
   }
 
-  function updateOverlayMode(mode) {
+  function updateOverlayMode(_mode) {
     if (!overlayElement) return;
-    const el = overlayElement.querySelector('#ov-ai-badge');
-    if (el) el.textContent = '🧠 ADAPTIVE LEARNING';
+    const noteEl = overlayElement.querySelector('#ov-learn-note');
+    if (noteEl && candlePredictionStats.lastLearningNote) {
+      noteEl.textContent = candlePredictionStats.lastLearningNote;
+    }
   }
 
   function updateOverlayRunningState(running) {
     if (!overlayElement) return;
     const badge = overlayElement.querySelector('#ov-status-badge');
     const toggleBtn = overlayElement.querySelector('#ov-toggle-bot-btn');
-    const signalEl = overlayElement.querySelector('#ov-signal');
-    const predEl = overlayElement.querySelector('#ov-pred-action');
-    const fabSigEl = overlayElement.querySelector('#ov-fab-sig');
-    const sectionLabelEl = overlayElement.querySelector('#ov-section-label');
-    const expiryEl = overlayElement.querySelector('#ov-expiry-badge');
-
     if (badge) {
       badge.textContent = running ? '▶ RUNNING' : '⏹ STOPPED';
       badge.className = 'ov-status-badge ' + (running ? 'running' : 'stopped');
@@ -2067,37 +2110,20 @@
       toggleBtn.textContent = running ? '⏹ STOP AI BOT' : '▶ START AI BOT';
       toggleBtn.className = 'ov-bot-toggle-btn ' + (running ? 'btn-stop' : 'btn-start');
     }
-    overlayElement.style.opacity = running ? '1' : '0.85';
-
-    if (!running) {
-      if (sectionLabelEl) sectionLabelEl.innerHTML = 'AI BOT STATUS';
-      if (signalEl) {
-        signalEl.textContent = '⏹ BOT STOPPED';
-        signalEl.className = 'ov-signal stopped';
-      }
-      if (predEl) {
-        predEl.textContent = 'Bot paused • Click "▶ START AI BOT" to activate';
-      }
-      if (fabSigEl) {
-        fabSigEl.textContent = 'STOPPED';
-      }
-      if (expiryEl) {
-        expiryEl.innerHTML = `⏱️ DURATION: ${(currentTimeframe || '1m').toUpperCase()} • STOPPED`;
-        expiryEl.style.background = 'rgba(255, 193, 7, 0.12)';
-        expiryEl.style.borderColor = 'rgba(255, 193, 7, 0.3)';
-        expiryEl.style.color = '#ffc107';
-      }
-      overlayElement.style.borderColor = 'rgba(255, 193, 7, 0.4)';
-    }
+    overlayElement.style.opacity = running ? '1' : '0.75';
   }
 
   function updateOverlayCandleCount() {
     if (!overlayElement) return;
     const el = overlayElement.querySelector('#ov-candle-count');
-    const liveP = currentPrice || pairLatestPrices[currentPair] || (lastSignal && lastSignal.entry_price) || '--';
-    const cCount = (lastSignal && lastSignal.candles_analyzed) ? lastSignal.candles_analyzed : 2880;
-    const hCount = (lastSignal && lastSignal.history_hours) ? `${lastSignal.history_hours}h` : '48h';
-    if (el) el.textContent = `Analysis: 2 Days (${cCount} bars, ${hCount}) | ${currentPair || 'EUR/USD'}`;
+    const cCount = (lastSignal && lastSignal.candles_analyzed)
+      ? lastSignal.candles_analyzed
+      : (buildCandleWindowForPair(currentPair, 120).length || 0);
+    const spanHours = ((cCount * getEffectiveTimeframeSeconds()) / 3600);
+    const hLabel = (lastSignal && lastSignal.history_hours)
+      ? `${lastSignal.history_hours}h`
+      : (spanHours >= 1 ? `${spanHours.toFixed(1)}h` : `${Math.round((cCount * getEffectiveTimeframeSeconds()) / 60)}m`);
+    if (el) el.textContent = `Bars: ${cCount} (${hLabel}) | ${currentPair || 'EUR/USD'}`;
   }
 
   let noticeHideTimer = null;
@@ -2259,7 +2285,6 @@
 
       sendResponse({
         success: true,
-        isRunning: isRunning,
         isCandleActive,
         activeCandleMinute: isCandleActive ? activeCandlePrediction.candleMinuteStr : null,
         nextCandleMinute: nextMinStr,
@@ -2345,16 +2370,19 @@
   });
 
   // Auto-initialize settings on load
-  // ALWAYS initialize in STOPPED state by default on page load / server start!
-  // The bot only begins predicting/running when the user explicitly clicks Start!
+  // By default, initially it is STOPPED until user explicitly clicks START!
   safeStorageGet(
-    ['tradeAmount', 'tradeDuration', 'minConfidence', 'serverUrl', 'mode', 'soundEnabled'],
+    ['botRunning', 'tradeAmount', 'tradeDuration', 'minConfidence', 'serverUrl', 'mode', 'soundEnabled'],
     (data) => {
       botSettings = { ...botSettings, ...data };
-      stopBot();
-      createOverlay();
-      updateOverlayRunningState(false);
-      safeStorageSet({ botRunning: false });
+      const shouldRun = Boolean(data && data.botRunning === true);
+      if (shouldRun) {
+        startBot(data);
+      } else {
+        stopBot();
+        createOverlay();
+        updateOverlayRunningState(false);
+      }
     }
   );
 })();

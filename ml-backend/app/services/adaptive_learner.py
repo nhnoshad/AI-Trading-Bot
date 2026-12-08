@@ -13,13 +13,15 @@ import json
 import time
 import joblib
 import logging
+import threading
 import numpy as np
 import pandas as pd
 from datetime import datetime, timedelta, timezone
 from typing import Dict, Any, List, Optional
 import concurrent.futures
 from sqlalchemy.orm import Session
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, LabelEncoder
+from sklearn.model_selection import TimeSeriesSplit
 from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.neural_network import MLPClassifier
 from sklearn.linear_model import LogisticRegression
@@ -53,7 +55,7 @@ def compute_financial_sample_weights(
     df: pd.DataFrame,
     retention_days: int = 90,
     half_life_days: float = 14.0,
-    live_trade_boost: float = 3.0,
+    live_trade_boost: float = 2.5,
     error_penalty_boost: float = 4.0,
     high_conf_threshold: float = 0.70
 ) -> np.ndarray:
@@ -85,9 +87,9 @@ def compute_financial_sample_weights(
         except Exception:
             pass
 
-    # 2. Live Trade Boost
+    # 2. Live Outcome Boost (real Quotex verified candle predictions)
     if 'source' in df.columns:
-        is_live = (df['source'] == 'live_trade') | (df['source'] == 'quotex_interception')
+        is_live = df['source'].isin(['candle_outcome', 'auto_verify', 'quotex_interception'])
         weights = np.where(is_live, weights * live_trade_boost, weights)
 
     # 3. High-Confidence Error Penalty
@@ -113,6 +115,7 @@ class AdaptiveLearner:
     """
 
     def __init__(self):
+        self._lock = threading.RLock()
         self.retention_days = 90  # Keep 3 full months (90 days) of rolling market learning data
         self.weights = self._load_weights()
         self.outcomes_since_last_retrain = 0
@@ -217,50 +220,72 @@ class AdaptiveLearner:
         return p
 
     def _load_pair_stats(self):
-        path = self._pair_stats_path()
-        if os.path.exists(path):
-            try:
-                with open(path, 'r') as f:
-                    self.pair_accuracy = json.load(f)
-            except Exception:
-                self.pair_accuracy = {}
+        with self._lock:
+            path = self._pair_stats_path()
+            if os.path.exists(path):
+                try:
+                    with open(path, 'r') as f:
+                        self.pair_accuracy = json.load(f)
+                    now_ts = time.time()
+                    for p, st in self.pair_accuracy.items():
+                        if isinstance(st, dict):
+                            rec = st.get('recent_outcomes')
+                            if isinstance(rec, list):
+                                self.pair_recent_outcomes[p] = [bool(x) for x in rec[-self.PAIR_WINDOW:]]
+                            cd = st.get('cooldown_until')
+                            if isinstance(cd, (int, float)) and cd > now_ts:
+                                self.pair_cooldown_until[p] = float(cd)
+                except Exception:
+                    self.pair_accuracy = {}
 
     def _save_pair_stats(self):
-        try:
-            with open(self._pair_stats_path(), 'w') as f:
-                json.dump(self.pair_accuracy, f, indent=2)
-        except Exception as e:
-            logger.warning(f'Could not save pair stats: {e}')
+        with self._lock:
+            try:
+                for p, rec in self.pair_recent_outcomes.items():
+                    if p in self.pair_accuracy and isinstance(self.pair_accuracy[p], dict):
+                        self.pair_accuracy[p]['recent_outcomes'] = [bool(x) for x in rec[-self.PAIR_WINDOW:]]
+                for p, st in self.pair_accuracy.items():
+                    if isinstance(st, dict):
+                        cd = self.pair_cooldown_until.get(p)
+                        if cd and cd > time.time():
+                            st['cooldown_until'] = round(float(cd), 2)
+                        else:
+                            st.pop('cooldown_until', None)
+                with open(self._pair_stats_path(), 'w') as f:
+                    json.dump(self.pair_accuracy, f, indent=2)
+            except Exception as e:
+                logger.warning(f'Could not save pair stats: {e}')
 
     def update_pair_accuracy(self, pair: str, was_correct: bool):
         """Update per-pair EMA accuracy and loss streak tracking."""
-        if pair not in self.pair_accuracy:
-            self.pair_accuracy[pair] = {'wins': 0, 'total': 0, 'ema_acc': 0.60}
-        p = self.pair_accuracy[pair]
-        p['total'] = p.get('total', 0) + 1
-        if was_correct:
-            p['wins'] = p.get('wins', 0) + 1
-        p['ema_acc'] = round(
-            0.90 * p.get('ema_acc', 0.60) + 0.10 * (1.0 if was_correct else 0.0), 4
-        )
+        with self._lock:
+            if pair not in self.pair_accuracy:
+                self.pair_accuracy[pair] = {'wins': 0, 'total': 0, 'ema_acc': 0.60}
+            p = self.pair_accuracy[pair]
+            p['total'] = p.get('total', 0) + 1
+            if was_correct:
+                p['wins'] = p.get('wins', 0) + 1
+            p['ema_acc'] = round(
+                0.90 * p.get('ema_acc', 0.60) + 0.10 * (1.0 if was_correct else 0.0), 4
+            )
 
-        # Update recent outcomes ring buffer
-        ring = self.pair_recent_outcomes.setdefault(pair, [])
-        ring.append(was_correct)
-        if len(ring) > self.PAIR_WINDOW:
-            ring.pop(0)
+            # Update recent outcomes ring buffer
+            ring = self.pair_recent_outcomes.setdefault(pair, [])
+            ring.append(was_correct)
+            if len(ring) > self.PAIR_WINDOW:
+                ring.pop(0)
 
-        # Check loss streak → trigger cooldown
-        if len(ring) >= self.MAX_LOSS_STREAK:
-            recent = ring[-self.MAX_LOSS_STREAK:]
-            if not any(recent):  # All losses
-                cooldown_end = time.time() + self.COOLDOWN_SECONDS
-                self.pair_cooldown_until[pair] = cooldown_end
-                logger.warning(
-                    f'[SmartFilter] {pair} triggered {self.MAX_LOSS_STREAK}-loss streak cooldown '
-                    f'for {self.COOLDOWN_SECONDS}s — bot will WAIT on this pair'
-                )
-        self._save_pair_stats()
+            # Check loss streak → trigger cooldown
+            if len(ring) >= self.MAX_LOSS_STREAK:
+                recent = ring[-self.MAX_LOSS_STREAK:]
+                if not any(recent):  # All losses
+                    cooldown_end = time.time() + self.COOLDOWN_SECONDS
+                    self.pair_cooldown_until[pair] = cooldown_end
+                    logger.warning(
+                        f'[SmartFilter] {pair} triggered {self.MAX_LOSS_STREAK}-loss streak cooldown '
+                        f'for {self.COOLDOWN_SECONDS}s — bot will WAIT on this pair'
+                    )
+            self._save_pair_stats()
 
     def get_pair_confidence_adjustment(self, pair: str) -> float:
         """
@@ -354,34 +379,35 @@ class AdaptiveLearner:
 
         # 1. Update dynamic model weights based on individual model probabilities
         if model_preds:
-            alpha = getattr(self, 'ema_alpha', 0.15)  # faster EMA: 0.10→0.15
-            for m_key in ('xgb', 'lgbm', 'cb', 'rf', 'mlp'):
-                prob_up = float(model_preds.get(m_key, 0.5))
-                m_pred = 1 if prob_up >= 0.5 else 0
-                m_correct = 1.0 if (m_pred == actual_label) else 0.0
-                ema_key = f'{m_key}_ema_acc'
-                self.weights[ema_key] = (1 - alpha) * self.weights.get(ema_key, 0.58) + alpha * m_correct
+            with self._lock:
+                alpha = getattr(self, 'ema_alpha', 0.15)  # faster EMA: 0.10→0.15
+                for m_key in ('xgb', 'lgbm', 'cb', 'rf', 'mlp'):
+                    prob_up = float(model_preds.get(m_key, 0.5))
+                    m_pred = 1 if prob_up >= 0.5 else 0
+                    m_correct = 1.0 if (m_pred == actual_label) else 0.0
+                    ema_key = f'{m_key}_ema_acc'
+                    self.weights[ema_key] = (1 - alpha) * self.weights.get(ema_key, 0.58) + alpha * m_correct
 
-            # Softmax / proportional normalization of weights across active models
-            min_w = getattr(self, 'min_weight', 0.04)   # floor: prevent model collapse
-            scores = np.array([
-                max(min_w, self.weights.get('xgb_ema_acc', 0.58)),
-                max(min_w, self.weights.get('lgbm_ema_acc', 0.58)),
-                max(min_w, self.weights.get('cb_ema_acc', 0.58)),
-                max(min_w, self.weights.get('rf_ema_acc', 0.58)),
-                max(min_w, self.weights.get('mlp_ema_acc', 0.58))
-            ])
-            scores = np.exp(scores * 4.0)  # temperature scaling
-            norm_w = scores / np.sum(scores)
-            # Apply minimum weight floor so no model is completely silenced
-            norm_w = np.maximum(norm_w, min_w)
-            norm_w = norm_w / norm_w.sum()   # re-normalize after floor
-            self.weights['xgb'] = round(float(norm_w[0]), 4)
-            self.weights['lgbm'] = round(float(norm_w[1]), 4)
-            self.weights['cb'] = round(float(norm_w[2]), 4)
-            self.weights['rf'] = round(float(norm_w[3]), 4)
-            self.weights['mlp'] = round(float(norm_w[4]), 4)
-            self._save_weights()
+                # Softmax / proportional normalization of weights across active models
+                min_w = getattr(self, 'min_weight', 0.04)   # floor: prevent model collapse
+                scores = np.array([
+                    max(min_w, self.weights.get('xgb_ema_acc', 0.58)),
+                    max(min_w, self.weights.get('lgbm_ema_acc', 0.58)),
+                    max(min_w, self.weights.get('cb_ema_acc', 0.58)),
+                    max(min_w, self.weights.get('rf_ema_acc', 0.58)),
+                    max(min_w, self.weights.get('mlp_ema_acc', 0.58))
+                ])
+                scores = np.exp(scores * 4.0)  # temperature scaling
+                norm_w = scores / np.sum(scores)
+                # Apply minimum weight floor so no model is completely silenced
+                norm_w = np.maximum(norm_w, min_w)
+                norm_w = norm_w / norm_w.sum()   # re-normalize after floor
+                self.weights['xgb'] = round(float(norm_w[0]), 4)
+                self.weights['lgbm'] = round(float(norm_w[1]), 4)
+                self.weights['cb'] = round(float(norm_w[2]), 4)
+                self.weights['rf'] = round(float(norm_w[3]), 4)
+                self.weights['mlp'] = round(float(norm_w[4]), 4)
+                self._save_weights()
 
         # 2a. Update per-pair accuracy and loss streak tracking
         self.update_pair_accuracy(pair, was_correct)
@@ -404,7 +430,9 @@ class AdaptiveLearner:
             )
             db.add(sample)
             db.commit()
-            self._append_to_rolling_csv(pair, timeframe, features_dict, actual_label, was_correct, source)
+            self._append_to_rolling_csv(
+                pair, timeframe, features_dict, actual_label, was_correct, source, confidence=confidence
+            )
             sample_Saved = True
 
         # 3. Instant Neural Online Adaptation (MLP partial_fit)
@@ -494,37 +522,43 @@ class AdaptiveLearner:
         features_dict: Dict[str, float],
         actual_label: int,
         was_correct: bool,
-        source: str
+        source: str,
+        confidence: float = 70.0
     ):
         """
         Appends the verified feature vector + label to `rolling_30d_learning_memory.csv`
-        and prunes rows older than 35 days (preserving >= 1 full month of learning history).
+        and prunes rows older than `retention_days`.
         """
+        conf_val = float(confidence) if confidence is not None else 70.0
+        if conf_val > 1.0:
+            conf_val = conf_val / 100.0
         row = {
             'timestamp': datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
             'pair': pair,
             'timeframe': timeframe,
             'label': int(actual_label),
             'was_correct': int(was_correct),
+            'confidence': round(conf_val, 4),
             'source': source
         }
         for col in FEATURE_COLUMNS:
             row[col] = float(features_dict.get(col, 0.0))
 
         new_df = pd.DataFrame([row])
-        if os.path.exists(MEMORY_CSV_PATH):
-            try:
-                existing = pd.read_csv(MEMORY_CSV_PATH)
-                combined = pd.concat([existing, new_df], ignore_index=True)
-                combined['ts_parsed'] = pd.to_datetime(combined['timestamp'], errors='coerce')
-                cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=self.retention_days)
-                combined = combined[combined['ts_parsed'].isna() | (combined['ts_parsed'] >= cutoff)]
-                combined.drop(columns=['ts_parsed'], inplace=True, errors='ignore')
-                combined.to_csv(MEMORY_CSV_PATH, index=False)
-                return
-            except Exception as e:
-                logger.warning(f'CSV merge fallback: {e}')
-        new_df.to_csv(MEMORY_CSV_PATH, index=False)
+        with self._lock:
+            if os.path.exists(MEMORY_CSV_PATH):
+                try:
+                    existing = pd.read_csv(MEMORY_CSV_PATH)
+                    combined = pd.concat([existing, new_df], ignore_index=True)
+                    combined['ts_parsed'] = pd.to_datetime(combined['timestamp'], errors='coerce')
+                    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=self.retention_days)
+                    combined = combined[combined['ts_parsed'].isna() | (combined['ts_parsed'] >= cutoff)]
+                    combined.drop(columns=['ts_parsed'], inplace=True, errors='ignore')
+                    combined.to_csv(MEMORY_CSV_PATH, index=False)
+                    return
+                except Exception as e:
+                    logger.warning(f'CSV merge fallback: {e}')
+            new_df.to_csv(MEMORY_CSV_PATH, index=False)
 
     def seed_1month_memory_from_dataframe(self, df_features: pd.DataFrame, pair: str = 'EURUSD', timeframe: str = '1m'):
         """
@@ -679,15 +713,21 @@ class AdaptiveLearner:
         if not os.path.exists(MEMORY_CSV_PATH):
             return {'deployed': False, 'reason': 'No rolling memory file found yet'}
 
-        df = pd.read_csv(MEMORY_CSV_PATH)
-        # Prune older than 35 days
-        if 'timestamp' in df.columns:
-            df['ts_parsed'] = pd.to_datetime(df['timestamp'], errors='coerce')
-            cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=self.retention_days)
-            df = df[df['ts_parsed'].isna() | (df['ts_parsed'] >= cutoff)].copy()
-            df.drop(columns=['ts_parsed'], inplace=True, errors='ignore')
-            df.to_csv(MEMORY_CSV_PATH, index=False)
+        with self._lock:
+            df = pd.read_csv(MEMORY_CSV_PATH)
+            # Prune older than retention_days
+            if 'timestamp' in df.columns:
+                df['ts_parsed'] = pd.to_datetime(df['timestamp'], errors='coerce')
+                cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=self.retention_days)
+                pruned = df[df['ts_parsed'].isna() | (df['ts_parsed'] >= cutoff)].copy()
+                if len(pruned) != len(df):
+                    pruned.drop(columns=['ts_parsed'], inplace=True, errors='ignore')
+                    pruned.to_csv(MEMORY_CSV_PATH, index=False)
+                    df = pruned
+                else:
+                    df.drop(columns=['ts_parsed'], inplace=True, errors='ignore')
 
+        df = df.dropna(subset=['label']).copy()
         if len(df) < 100:
             return {'deployed': False, 'reason': f'Insufficient samples ({len(df)} < 100)'}
 
@@ -713,70 +753,96 @@ class AdaptiveLearner:
         # Multi-Core Parallel Fitting across all 5 models (Speedup: 5x)
         logger.info('[Parallel Retrain] Fitting XGBoost, LightGBM, CatBoost, RF & MLP concurrently across CPU cores...')
 
-        def fit_xgb():
+        def fit_xgb(X_tr=X_train_s, y_tr=y_train, w_tr=w_train, n_est=180):
             m = XGBClassifier(
-                n_estimators=250, max_depth=5, learning_rate=0.045,
-                subsample=0.8, colsample_bytree=0.8, min_child_weight=6,
-                gamma=0.15, reg_alpha=0.15, reg_lambda=1.2,
+                n_estimators=n_est, max_depth=4, learning_rate=0.035,
+                subsample=0.8, colsample_bytree=0.8, min_child_weight=10,
+                gamma=0.15, reg_alpha=0.25, reg_lambda=2.5,
                 tree_method='hist',
                 random_state=42, eval_metric='logloss', verbosity=0
             )
-            m.fit(X_train_s, y_train, sample_weight=w_train)
+            m.fit(X_tr, y_tr, sample_weight=w_tr)
             return m
 
-        def fit_lgbm():
+        def fit_lgbm(X_tr=X_train_s, y_tr=y_train, w_tr=w_train, n_est=180):
             m = LGBMClassifier(
-                n_estimators=250, max_depth=5, learning_rate=0.045,
+                n_estimators=n_est, max_depth=4, learning_rate=0.035,
                 boosting_type='goss', max_bin=127,
-                num_leaves=24, subsample=1.0, colsample_bytree=0.8,
-                min_child_samples=20, reg_alpha=0.15, reg_lambda=0.15,
+                num_leaves=14, subsample=1.0, colsample_bytree=0.8,
+                min_child_samples=25, reg_alpha=0.25, reg_lambda=2.5,
                 random_state=42, verbosity=-1
             )
-            m.fit(X_train_s, y_train, sample_weight=w_train)
+            m.fit(X_tr, y_tr, sample_weight=w_tr)
             return m
 
-        def fit_cb():
+        def fit_cb(X_tr=X_train_s, y_tr=y_train, w_tr=w_train, n_iter=200):
             if not CATBOOST_AVAILABLE:
                 return None
             try:
                 m = CatBoostClassifier(
-                    iterations=250, depth=5, learning_rate=0.045,
+                    iterations=n_iter, depth=4, learning_rate=0.035,
                     border_count=128, bootstrap_type='MVS',
-                    thread_count=-1,
+                    l2_leaf_reg=5.0, thread_count=-1,
                     verbose=0, random_seed=42
                 )
-                m.fit(X_train_s, y_train, sample_weight=w_train)
+                m.fit(X_tr, y_tr, sample_weight=w_tr)
                 return m
             except Exception as e:
                 logger.warning(f'CatBoost fit failed: {e}')
                 return None
 
-        def fit_rf():
+        def fit_rf(X_tr=X_train_s, y_tr=y_train, w_tr=w_train, n_est=220):
             m = RandomForestClassifier(
-                n_estimators=250, max_depth=9, min_samples_split=12,
-                min_samples_leaf=6, max_features='sqrt',
+                n_estimators=n_est, max_depth=7, min_samples_split=14,
+                min_samples_leaf=8, max_features='sqrt',
                 class_weight='balanced', random_state=42, n_jobs=-1
             )
-            m.fit(X_train_s, y_train, sample_weight=w_train)
+            m.fit(X_tr, y_tr, sample_weight=w_tr)
             return m
 
-        def fit_mlp():
+        def fit_mlp(X_tr=X_train_s, y_tr=y_train):
             m = MLPClassifier(
-                hidden_layer_sizes=(128, 64, 32),
+                hidden_layer_sizes=(64, 32),
                 activation='relu',
                 solver='adam',
-                alpha=0.005,
-                batch_size=64,
+                alpha=0.03,
+                batch_size='auto',
                 learning_rate='adaptive',
-                learning_rate_init=0.002,
-                max_iter=300,
+                learning_rate_init=0.0015,
+                max_iter=250,
                 warm_start=False,
                 early_stopping=False,
                 random_state=42
             )
-            m.fit(X_train_s, y_train)
+            m.fit(X_tr, y_tr)
             return m
 
+        # ── Step 1: Out-of-Fold (OOF) Predictions for Leak-Free Meta-Learner ──
+        n_cols = 5 if CATBOOST_AVAILABLE else 4
+        oof_preds = np.full((len(X_train_s), n_cols), np.nan)
+        tscv = TimeSeriesSplit(n_splits=4)
+        for tr_idx, va_idx in tscv.split(X_train_s):
+            X_tr_f, y_tr_f, w_tr_f = X_train_s[tr_idx], y_train[tr_idx], w_train[tr_idx]
+            X_va_f = X_train_s[va_idx]
+            if len(np.unique(y_tr_f)) < 2:
+                continue
+
+            m_xgb_f = fit_xgb(X_tr_f, y_tr_f, w_tr_f, n_est=140)
+            m_lgbm_f = fit_lgbm(X_tr_f, y_tr_f, w_tr_f, n_est=140)
+            m_rf_f = fit_rf(X_tr_f, y_tr_f, w_tr_f, n_est=160)
+            m_mlp_f = fit_mlp(X_tr_f, y_tr_f)
+
+            fold_cols = [m_xgb_f.predict_proba(X_va_f)[:, 1], m_lgbm_f.predict_proba(X_va_f)[:, 1]]
+            if CATBOOST_AVAILABLE:
+                m_cb_f = fit_cb(X_tr_f, y_tr_f, w_tr_f, n_iter=150)
+                if m_cb_f is not None:
+                    fold_cols.append(m_cb_f.predict_proba(X_va_f)[:, 1])
+                else:
+                    fold_cols.append(np.full(len(X_va_f), 0.5))
+            fold_cols.extend([m_rf_f.predict_proba(X_va_f)[:, 1], m_mlp_f.predict_proba(X_va_f)[:, 1]])
+            oof_preds[va_idx, :len(fold_cols)] = np.column_stack(fold_cols)
+
+        # ── Step 2: Fit Final Full-Train Models in Parallel ────────────────────
         with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
             f_xgb = executor.submit(fit_xgb)
             f_lgbm = executor.submit(fit_lgbm)
@@ -792,15 +858,7 @@ class AdaptiveLearner:
 
         logger.info('[Parallel Retrain] All 5 base models fitted successfully.')
 
-        # Fit Level-2 Stacking Meta-Learner (Logistic Regression on probability outputs)
-        p_xgb = xgb.predict_proba(X_train_s)[:, 1]
-        p_lgbm = lgbm.predict_proba(X_train_s)[:, 1]
-        p_rf = rf.predict_proba(X_train_s)[:, 1]
-        p_mlp = mlp.predict_proba(X_train_s)[:, 1]
-
         if cb is not None:
-            p_cb = cb.predict_proba(X_train_s)[:, 1]
-            meta_X_train = np.column_stack([p_xgb, p_lgbm, p_cb, p_rf, p_mlp])
             estimators = [('xgb', xgb), ('lgbm', lgbm), ('cb', cb), ('rf', rf), ('mlp', mlp)]
             w_list = [
                 self.weights.get('xgb', 0.24),
@@ -810,7 +868,6 @@ class AdaptiveLearner:
                 self.weights.get('mlp', 0.18)
             ]
         else:
-            meta_X_train = np.column_stack([p_xgb, p_lgbm, p_rf, p_mlp])
             estimators = [('xgb', xgb), ('lgbm', lgbm), ('rf', rf), ('mlp', mlp)]
             w_list = [
                 self.weights.get('xgb', 0.30),
@@ -818,16 +875,23 @@ class AdaptiveLearner:
                 self.weights.get('rf', 0.20),
                 self.weights.get('mlp', 0.22)
             ]
+            oof_preds = oof_preds[:, [0, 1, -2, -1]]
 
-        meta_model = LogisticRegression(C=1.5, penalty='l2', solver='lbfgs', max_iter=250, random_state=42)
-        meta_model.fit(meta_X_train, y_train)
+        # Fit Level-2 Stacking Meta-Learner strictly on leak-free OOF predictions
+        oof_mask = ~np.isnan(oof_preds).any(axis=1)
+        meta_model = LogisticRegression(C=0.5, solver='lbfgs', max_iter=250, random_state=42)
+        if np.sum(oof_mask) >= 50 and len(np.unique(y_train[oof_mask])) >= 2:
+            meta_model.fit(oof_preds[oof_mask], y_train[oof_mask])
+        else:
+            meta_X_fallback = np.column_stack([m.predict_proba(X_train_s)[:, 1] for _, m in estimators])
+            meta_model.fit(meta_X_fallback, y_train)
 
-        ensemble = VotingClassifier(
-            estimators=estimators,
-            voting='soft',
-            weights=w_list
-        )
-        ensemble.fit(X_train_s, y_train)
+        # Attach pre-fitted weighted estimators to VotingClassifier (preserves sample_weight & batch_size='auto')
+        ensemble = VotingClassifier(estimators=estimators, voting='soft', weights=w_list)
+        ensemble.estimators_ = [m for _, m in estimators]
+        ensemble.named_estimators_ = dict(estimators)
+        ensemble.le_ = LabelEncoder().fit(y_train)
+        ensemble.classes_ = ensemble.le_.classes_
 
         y_pred = ensemble.predict(X_test_s)
         new_acc = float(accuracy_score(y_test, y_pred))
@@ -857,7 +921,9 @@ class AdaptiveLearner:
                 'recall': f'{m_rec:.1f}%',
                 'f1': f'{m_f1:.1f}%',
                 'weight': f"{int(self.weights.get(w_key, 0.25) * 100)}%",
-                'status': 'Active'
+                'status': 'Active',
+                '_key': w_key,
+                '_acc_frac': round(float(m_acc) / 100.0, 4),
             })
 
         # Feature importances from XGBoost + CatBoost + RF average
@@ -897,20 +963,43 @@ class AdaptiveLearner:
         # Save models if accuracy >= min threshold or no model exists yet
         deployed = False
         if new_acc >= settings.MIN_ACCURACY_THRESHOLD or not os.path.exists(os.path.join(MODELS_DIR, 'ensemble_model.pkl')):
-            joblib.dump(ensemble, os.path.join(MODELS_DIR, 'ensemble_model.pkl'))
-            joblib.dump(xgb, os.path.join(MODELS_DIR, 'xgb_model.pkl'))
-            joblib.dump(lgbm, os.path.join(MODELS_DIR, 'lgbm_model.pkl'))
-            if cb is not None:
-                joblib.dump(cb, os.path.join(MODELS_DIR, 'cb_model.pkl'))
-            joblib.dump(rf, os.path.join(MODELS_DIR, 'rf_model.pkl'))
-            joblib.dump(mlp, os.path.join(MODELS_DIR, 'mlp_model.pkl'))
-            joblib.dump(meta_model, os.path.join(MODELS_DIR, 'meta_model.pkl'))
-            joblib.dump(scaler, os.path.join(MODELS_DIR, 'scaler.pkl'))
-            deployed = True
+            with self._lock:
+                # Re-calibrate sub-model EMA accuracies & softmax weights from out-of-sample test scores
+                acc_map = {item['_key']: item['_acc_frac'] for item in sub_models_info}
+                for m_key in ('xgb', 'lgbm', 'cb', 'rf', 'mlp'):
+                    cal_acc = max(0.50, acc_map.get(m_key, 0.56))
+                    self.weights[f'{m_key}_ema_acc'] = round(cal_acc, 4)
+                min_w = getattr(self, 'min_weight', 0.04)
+                scores = np.array([max(min_w, self.weights.get(f'{k}_ema_acc', 0.56)) for k in ('xgb', 'lgbm', 'cb', 'rf', 'mlp')])
+                scores = np.exp(scores * 4.0)
+                norm_w = scores / np.sum(scores)
+                norm_w = np.maximum(norm_w, min_w)
+                norm_w = norm_w / norm_w.sum()
+                for idx, m_key in enumerate(('xgb', 'lgbm', 'cb', 'rf', 'mlp')):
+                    self.weights[m_key] = round(float(norm_w[idx]), 4)
+                self._save_weights()
 
-            self.mlp_model = mlp
-            self.scaler = scaler
-            self.meta_model = meta_model
+                # Clean internal helper keys before persisting model_meta.json
+                for item in sub_models_info:
+                    item['weight'] = f"{int(self.weights.get(item['_key'], 0.20) * 100)}%"
+                    item.pop('_key', None)
+                    item.pop('_acc_frac', None)
+
+                joblib.dump(ensemble, os.path.join(MODELS_DIR, 'ensemble_model.pkl'))
+                joblib.dump(xgb, os.path.join(MODELS_DIR, 'xgb_model.pkl'))
+                joblib.dump(lgbm, os.path.join(MODELS_DIR, 'lgbm_model.pkl'))
+                if cb is not None:
+                    joblib.dump(cb, os.path.join(MODELS_DIR, 'cb_model.pkl'))
+                joblib.dump(rf, os.path.join(MODELS_DIR, 'rf_model.pkl'))
+                joblib.dump(mlp, os.path.join(MODELS_DIR, 'mlp_model.pkl'))
+                joblib.dump(meta_model, os.path.join(MODELS_DIR, 'meta_model.pkl'))
+                joblib.dump(scaler, os.path.join(MODELS_DIR, 'scaler.pkl'))
+                deployed = True
+
+                self.mlp_model = mlp
+                self.scaler = scaler
+                self.meta_model = meta_model
+
             try:
                 from app.services.predictor import get_predictor
                 get_predictor().reload_models()
@@ -946,7 +1035,7 @@ class AdaptiveLearner:
                     recall=round(rec * 100, 2),
                     f1_score=round(f1 * 100, 2),
                     total_predictions=len(X),
-                    notes=f'Retrained on 30d rolling memory ({len(X)} samples)'
+                    notes=f'Retrained on {self.retention_days}d rolling memory ({len(X)} samples)'
                 )
                 db.add(perf_row)
                 db.commit()

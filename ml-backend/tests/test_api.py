@@ -58,24 +58,45 @@ def test_health_endpoint():
 
 
 def test_predict_and_outcome_learning_cycle():
-    candles = make_sample_candles(80)
-    resp = client.post('/api/predict', json={
-        'candles': candles,
-        'timeframe': '1m',
-        'pair': 'EURUSD'
-    })
-    assert resp.status_code == 200
-    pred = resp.json()
-    assert pred['signal'] in ('BUY', 'SELL', 'WAIT')
-    assert 'confidence' in pred
-    assert 'signal_id' in pred
-    assert 'analysis_ms' in pred
-    assert 'indicators' in pred
-    assert 'reasons' in pred
+    import copy
+    from datetime import date
+    from app.core.database import DailyStat
+    from app.services.adaptive_learner import get_adaptive_learner, MEMORY_CSV_PATH
 
-    # Now log a trade result linked to this signal and verify adaptive learning
+    learner = get_adaptive_learner()
+    orig_weights = copy.deepcopy(learner.weights)
+    orig_pair_acc = copy.deepcopy(learner.pair_accuracy)
+    orig_recent = copy.deepcopy(learner.pair_recent_outcomes)
+    orig_cooldown = copy.deepcopy(learner.pair_cooldown_until)
+    orig_outcomes_cnt = learner.outcomes_since_last_retrain
+    orig_csv_lines = open(MEMORY_CSV_PATH, 'r', encoding='utf-8').readlines() if os.path.exists(MEMORY_CSV_PATH) else None
+
+    db_pre = SessionLocal()
+    try:
+        today_str = date.today().isoformat()
+        d_pre = db_pre.query(DailyStat).filter(DailyStat.date == today_str).first()
+        orig_daily = (d_pre.total_trades, d_pre.wins, d_pre.losses, d_pre.win_rate, d_pre.total_pnl) if d_pre else None
+    finally:
+        db_pre.close()
+
+    pred = {}
     trade_id = None
     try:
+        candles = make_sample_candles(80)
+        resp = client.post('/api/predict', json={
+            'candles': candles,
+            'timeframe': '1m',
+            'pair': 'EURUSD'
+        })
+        assert resp.status_code == 200
+        pred = resp.json()
+        assert pred['signal'] in ('BUY', 'SELL', 'WAIT')
+        assert 'confidence' in pred
+        assert 'signal_id' in pred
+        assert 'analysis_ms' in pred
+        assert 'indicators' in pred
+        assert 'reasons' in pred
+
         trade_resp = client.post('/api/log-trade', json={
             'signal_id': pred['signal_id'],
             'pair': 'EURUSD',
@@ -92,7 +113,7 @@ def test_predict_and_outcome_learning_cycle():
         assert t_data['logged'] is True
         assert t_data['learning_update']['learned'] is True
         assert t_data['learning_update']['sample_saved'] is True
-        trade_id = t_data.get('trade', {}).get('id')
+        trade_id = t_data.get('trade_id')
     finally:
         db = SessionLocal()
         try:
@@ -101,9 +122,25 @@ def test_predict_and_outcome_learning_cycle():
             if pred.get('signal_id'):
                 db.query(Signal).filter(Signal.id == pred['signal_id']).delete()
                 db.query(LearningSample).filter(LearningSample.signal_id == pred['signal_id']).delete()
+            d_post = db.query(DailyStat).filter(DailyStat.date == date.today().isoformat()).first()
+            if orig_daily is not None and d_post is not None:
+                d_post.total_trades, d_post.wins, d_post.losses, d_post.win_rate, d_post.total_pnl = orig_daily
+            elif orig_daily is None and d_post is not None:
+                db.delete(d_post)
             db.commit()
         finally:
             db.close()
+
+        learner.weights = orig_weights
+        learner._save_weights()
+        learner.pair_accuracy = orig_pair_acc
+        learner.pair_recent_outcomes = orig_recent
+        learner.pair_cooldown_until = orig_cooldown
+        learner.outcomes_since_last_retrain = orig_outcomes_cnt
+        learner._save_pair_stats()
+        if orig_csv_lines is not None:
+            with open(MEMORY_CSV_PATH, 'w', encoding='utf-8') as f:
+                f.writelines(orig_csv_lines)
 
 
 def test_stats_trades_signals_and_performance():
@@ -259,9 +296,18 @@ def test_candlestick_pattern_recognizer():
     })
     assert resp.status_code == 200
     pred = resp.json()
-    assert 'pattern' in pred
-    assert 'pattern_name' in pred['pattern']
-    assert 'direction' in pred['pattern']
+    try:
+        assert 'pattern' in pred
+        assert 'pattern_name' in pred['pattern']
+        assert 'direction' in pred['pattern']
+    finally:
+        if pred.get('signal_id'):
+            db = SessionLocal()
+            try:
+                db.query(Signal).filter(Signal.id == pred['signal_id']).delete()
+                db.commit()
+            finally:
+                db.close()
 
 
 def test_micro_tick_order_flow_and_entropy_features():
@@ -328,9 +374,18 @@ def test_micro_tick_order_flow_and_entropy_features():
     })
     assert resp.status_code == 200
     data = resp.json()
-    assert 'signal' in data
-    assert 'confidence' in data
-    assert 'reasons' in data
+    try:
+        assert 'signal' in data
+        assert 'confidence' in data
+        assert 'reasons' in data
+    finally:
+        if data.get('signal_id'):
+            db = SessionLocal()
+            try:
+                db.query(Signal).filter(Signal.id == data['signal_id']).delete()
+                db.commit()
+            finally:
+                db.close()
 
 
 

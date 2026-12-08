@@ -1,277 +1,885 @@
 {
-  "EURUSD": {
-    "wins": 13,
-    "total": 13,
-    "ema_acc": 0.8984
+  "AUD/NZD (OTC)": {
+    "wins": 33,
+    "total": 80,
+    "ema_acc": 0.568,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
   },
-  "AUD/USD (OTC)": {
-    "wins": 6,
-    "total": 16,
-    "ema_acc": 0.4658
-  },
-  "USD/PHP (OTC)": {
+  "CAD/CHF (OTC)": {
     "wins": 19,
-    "total": 37,
-    "ema_acc": 0.4278
+    "total": 41,
+    "ema_acc": 0.2719,
+    "recent_outcomes": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
   },
-  "Dash (OTC)": {
-    "wins": 10,
-    "total": 19,
-    "ema_acc": 0.4128
-  },
-  "USD/CAD (OTC)": {
-    "wins": 0,
+  "USD/MXN (OTC)": {
+    "wins": 6,
     "total": 10,
-    "ema_acc": 0.2093
+    "ema_acc": 0.6067,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "GBP/USD": {
+    "wins": 4,
+    "total": 9,
+    "ema_acc": 0.52,
+    "recent_outcomes": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "EUR/GBP": {
+    "wins": 5,
+    "total": 11,
+    "ema_acc": 0.5245,
+    "recent_outcomes": [
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "NZD/JPY (OTC)": {
+    "wins": 12,
+    "total": 23,
+    "ema_acc": 0.5166,
+    "recent_outcomes": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "USD/ARS (OTC)": {
+    "wins": 12,
+    "total": 26,
+    "ema_acc": 0.3834,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "EURUSD": {
+    "wins": 26,
+    "total": 26,
+    "ema_acc": 0.9742,
+    "recent_outcomes": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true
+    ]
+  },
+  "GBP/NZD (OTC)": {
+    "wins": 14,
+    "total": 36,
+    "ema_acc": 0.3396,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
   },
   "USD/EGP (OTC)": {
-    "wins": 78,
-    "total": 140,
-    "ema_acc": 0.329
+    "wins": 80,
+    "total": 147,
+    "ema_acc": 0.3271,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "EUR/NZD (OTC)": {
+    "wins": 2,
+    "total": 9,
+    "ema_acc": 0.3345,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "USD/NGN (OTC)": {
+    "wins": 6,
+    "total": 10,
+    "ema_acc": 0.5584,
+    "recent_outcomes": [
+      true,
+      true,
+      true,
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false
+    ]
+  },
+  "USD/IDR (OTC)": {
+    "wins": 12,
+    "total": 35,
+    "ema_acc": 0.4354,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "USD/BRL (OTC)": {
+    "wins": 0,
+    "total": 1,
+    "ema_acc": 0.54,
+    "recent_outcomes": [
+      false
+    ]
+  },
+  "EUR/JPY (OTC)": {
+    "wins": 4,
+    "total": 11,
+    "ema_acc": 0.401,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "AUD/USD (OTC)": {
+    "wins": 12,
+    "total": 24,
+    "ema_acc": 0.52,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true,
+      true,
+      true,
+      true,
+      false
+    ]
+  },
+  "USD/INR (OTC)": {
+    "wins": 12,
+    "total": 25,
+    "ema_acc": 0.3698,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "NZD/CHF (OTC)": {
+    "wins": 9,
+    "total": 12,
+    "ema_acc": 0.7268,
+    "recent_outcomes": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      true
+    ]
   },
   "NZD/USD (OTC)": {
-    "wins": 17,
-    "total": 30,
-    "ema_acc": 0.4666
+    "wins": 31,
+    "total": 73,
+    "ema_acc": 0.3942,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "AUD/CAD (OTC)": {
+    "wins": 4,
+    "total": 7,
+    "ema_acc": 0.5801,
+    "recent_outcomes": [
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "USD/PKR (OTC)": {
+    "wins": 6,
+    "total": 13,
+    "ema_acc": 0.4402,
+    "recent_outcomes": [
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "USD/PHP (OTC)": {
+    "wins": 16,
+    "total": 34,
+    "ema_acc": 0.4871,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      true
+    ]
+  },
+  "USD/JPY (OTC)": {
+    "wins": 23,
+    "total": 43,
+    "ema_acc": 0.5682,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "AUD/JPY (OTC)": {
+    "wins": 22,
+    "total": 40,
+    "ema_acc": 0.3993,
+    "recent_outcomes": [
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
   },
   "CAD/JPY": {
     "wins": 1,
     "total": 1,
-    "ema_acc": 0.64
+    "ema_acc": 0.64,
+    "recent_outcomes": [
+      true
+    ]
   },
-  "EUR/USD": {
-    "wins": 52,
-    "total": 79,
-    "ema_acc": 0.49
+  "USD/ZAR (OTC)": {
+    "wins": 7,
+    "total": 13,
+    "ema_acc": 0.5483,
+    "recent_outcomes": [
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false
+    ]
   },
-  "EUR/GBP": {
-    "wins": 8,
-    "total": 16,
-    "ema_acc": 0.454
-  },
-  "Binance Coin (OTC)": {
-    "wins": 1,
-    "total": 6,
-    "ema_acc": 0.4189
-  },
-  "Ethereum Classic (OTC)": {
-    "wins": 4,
+  "USD/BDT (OTC)": {
+    "wins": 6,
     "total": 12,
-    "ema_acc": 0.3416
+    "ema_acc": 0.6049,
+    "recent_outcomes": [
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
   },
-  "USD/JPY (OTC)": {
-    "wins": 35,
-    "total": 82,
-    "ema_acc": 0.2068
+  "EUR/CAD (OTC)": {
+    "wins": 2,
+    "total": 13,
+    "ema_acc": 0.2318,
+    "recent_outcomes": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
   },
-  "USD/CHF (OTC)": {
-    "wins": 13,
-    "total": 24,
-    "ema_acc": 0.5723
+  "AUD/CHF (OTC)": {
+    "wins": 7,
+    "total": 17,
+    "ema_acc": 0.4801,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      false,
+      false,
+      true,
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "EUR/CHF (OTC)": {
+    "wins": 1,
+    "total": 1,
+    "ema_acc": 0.64,
+    "recent_outcomes": [
+      true
+    ]
+  },
+  "USD/COP (OTC)": {
+    "wins": 11,
+    "total": 19,
+    "ema_acc": 0.4994,
+    "recent_outcomes": [
+      false,
+      true,
+      false,
+      false,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false
+    ]
+  },
+  "USD/JPY": {
+    "wins": 1,
+    "total": 4,
+    "ema_acc": 0.4837,
+    "recent_outcomes": [
+      false,
+      false,
+      true,
+      false
+    ]
+  },
+  "NZD/CAD (OTC)": {
+    "wins": 10,
+    "total": 21,
+    "ema_acc": 0.4452,
+    "recent_outcomes": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "GBP/CAD (OTC)": {
+    "wins": 3,
+    "total": 4,
+    "ema_acc": 0.6647,
+    "recent_outcomes": [
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "USD/DZD (OTC)": {
+    "wins": 2,
+    "total": 11,
+    "ema_acc": 0.2861,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "GBP/AUD (OTC)": {
+    "wins": 8,
+    "total": 15,
+    "ema_acc": 0.5152,
+    "recent_outcomes": [
+      false,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false
+    ]
   },
   "EUR/USD (OTC)": {
     "wins": 2,
-    "total": 2,
-    "ema_acc": 0.676
-  },
-  "NZD/JPY (OTC)": {
-    "wins": 13,
-    "total": 29,
-    "ema_acc": 0.2651
+    "total": 8,
+    "ema_acc": 0.3717,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
   },
   "EUR/AUD (OTC)": {
-    "wins": 30,
-    "total": 57,
-    "ema_acc": 0.5767
+    "wins": 32,
+    "total": 55,
+    "ema_acc": 0.5391,
+    "recent_outcomes": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      true
+    ]
   },
-  "CHF/JPY (OTC)": {
+  "EUR/USD": {
+    "wins": 9,
+    "total": 14,
+    "ema_acc": 0.5354,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "AUD/USD": {
+    "wins": 2,
+    "total": 2,
+    "ema_acc": 0.676,
+    "recent_outcomes": [
+      true,
+      true
+    ]
+  },
+  "GBP/JPY": {
     "wins": 1,
-    "total": 3,
-    "ema_acc": 0.5274
+    "total": 2,
+    "ema_acc": 0.586,
+    "recent_outcomes": [
+      false,
+      true
+    ]
+  },
+  "NZD/USD": {
+    "wins": 2,
+    "total": 2,
+    "ema_acc": 0.676,
+    "recent_outcomes": [
+      true,
+      true
+    ]
+  },
+  "USD/CHF": {
+    "wins": 2,
+    "total": 2,
+    "ema_acc": 0.676,
+    "recent_outcomes": [
+      true,
+      true
+    ]
+  },
+  "EUR/GBP (OTC)": {
+    "wins": 1,
+    "total": 1,
+    "ema_acc": 0.64,
+    "recent_outcomes": [
+      true
+    ]
+  },
+  "GBP/CHF (OTC)": {
+    "wins": 2,
+    "total": 6,
+    "ema_acc": 0.4918,
+    "recent_outcomes": [
+      false,
+      false,
+      true,
+      false,
+      false,
+      true
+    ]
+  },
+  "EUR/JPY": {
+    "wins": 6,
+    "total": 11,
+    "ema_acc": 0.4918,
+    "recent_outcomes": [
+      false,
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false,
+      false
+    ]
+  },
+  "Bitcoin (OTC)": {
+    "wins": 1,
+    "total": 1,
+    "ema_acc": 0.64,
+    "recent_outcomes": [
+      true
+    ]
+  },
+  "Binance Coin (OTC)": {
+    "wins": 2,
+    "total": 6,
+    "ema_acc": 0.4779,
+    "recent_outcomes": [
+      true,
+      false,
+      false,
+      false,
+      false,
+      true
+    ]
+  },
+  "Zcash (OTC)": {
+    "wins": 1,
+    "total": 5,
+    "ema_acc": 0.4272,
+    "recent_outcomes": [
+      false,
+      true,
+      false,
+      false,
+      false
+    ]
+  },
+  "Polkadot (OTC)": {
+    "wins": 5,
+    "total": 10,
+    "ema_acc": 0.5177,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false,
+      true,
+      false
+    ]
+  },
+  "Litecoin (OTC)": {
+    "wins": 2,
+    "total": 4,
+    "ema_acc": 0.5647,
+    "recent_outcomes": [
+      false,
+      true,
+      true,
+      false
+    ]
+  },
+  "UKBrent (OTC)": {
+    "wins": 1,
+    "total": 2,
+    "ema_acc": 0.586,
+    "recent_outcomes": [
+      false,
+      true
+    ]
+  },
+  "Toncoin (OTC)": {
+    "wins": 7,
+    "total": 8,
+    "ema_acc": 0.7549,
+    "recent_outcomes": [
+      true,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      true
+    ]
+  },
+  "Cosmos (OTC)": {
+    "wins": 1,
+    "total": 1,
+    "ema_acc": 0.64,
+    "recent_outcomes": [
+      true
+    ]
+  },
+  "GBP/JPY (OTC)": {
+    "wins": 1,
+    "total": 1,
+    "ema_acc": 0.64,
+    "recent_outcomes": [
+      true
+    ]
   },
   "CAD/JPY (OTC)": {
     "wins": 3,
-    "total": 9,
-    "ema_acc": 0.3925
+    "total": 6,
+    "ema_acc": 0.5628,
+    "recent_outcomes": [
+      false,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
   },
-  "AUD/NZD (OTC)": {
-    "wins": 9,
-    "total": 13,
-    "ema_acc": 0.7138
-  },
-  "EUR/NZD (OTC)": {
-    "wins": 6,
-    "total": 18,
-    "ema_acc": 0.3523
-  },
-  "USD/PKR (OTC)": {
-    "wins": 4,
-    "total": 13,
-    "ema_acc": 0.3434
-  },
-  "USD/IDR (OTC)": {
-    "wins": 17,
-    "total": 33,
-    "ema_acc": 0.4482
-  },
-  "NZD/CAD (OTC)": {
-    "wins": 4,
-    "total": 10,
-    "ema_acc": 0.4441
-  },
-  "Avalanche (OTC)": {
-    "wins": 3,
+  "Ethereum Classic (OTC)": {
+    "wins": 5,
     "total": 8,
-    "ema_acc": 0.5022
+    "ema_acc": 0.5568,
+    "recent_outcomes": [
+      true,
+      true,
+      true,
+      true,
+      true,
+      false,
+      false,
+      false
+    ]
   },
-  "Trump (OTC)": {
-    "wins": 34,
-    "total": 60,
-    "ema_acc": 0.1185
-  },
-  "Cosmos (OTC)": {
-    "wins": 0,
-    "total": 7,
-    "ema_acc": 0.287
-  },
-  "Polkadot (OTC)": {
-    "wins": 8,
-    "total": 17,
-    "ema_acc": 0.4994
-  },
-  "AUD/CHF (OTC)": {
-    "wins": 6,
-    "total": 9,
-    "ema_acc": 0.638
-  },
-  "USD/BRL (OTC)": {
-    "wins": 4,
-    "total": 24,
-    "ema_acc": 0.3918
-  },
-  "GBP/AUD (OTC)": {
-    "wins": 15,
-    "total": 24,
-    "ema_acc": 0.5444
-  },
-  "AUD/JPY (OTC)": {
-    "wins": 49,
-    "total": 90,
-    "ema_acc": 0.355
-  },
-  "GBP/NZD (OTC)": {
-    "wins": 1,
-    "total": 7,
-    "ema_acc": 0.3526
-  },
-  "USD/INR (OTC)": {
-    "wins": 2,
-    "total": 16,
-    "ema_acc": 0.2499
-  },
-  "EUR/CAD (OTC)": {
-    "wins": 3,
-    "total": 4,
-    "ema_acc": 0.6566
-  },
-  "EUR/JPY": {
-    "wins": 13,
-    "total": 24,
-    "ema_acc": 0.4314
-  },
-  "USD/BDT (OTC)": {
+  "Ripple (OTC)": {
     "wins": 4,
     "total": 7,
-    "ema_acc": 0.584
+    "ema_acc": 0.5891,
+    "recent_outcomes": [
+      true,
+      true,
+      false,
+      false,
+      false,
+      true,
+      true
+    ]
   },
-  "USD/DZD (OTC)": {
-    "wins": 1,
-    "total": 7,
-    "ema_acc": 0.3401
+  "Ethereum (OTC)": {
+    "wins": 4,
+    "total": 6,
+    "ema_acc": 0.6218,
+    "recent_outcomes": [
+      true,
+      false,
+      true,
+      true,
+      true,
+      false
+    ]
   },
-  "NZD/CHF (OTC)": {
-    "wins": 3,
-    "total": 7,
-    "ema_acc": 0.5499
+  "USD/CHF (OTC)": {
+    "wins": 7,
+    "total": 11,
+    "ema_acc": 0.6609,
+    "recent_outcomes": [
+      false,
+      true,
+      true,
+      true,
+      false,
+      true,
+      true,
+      false,
+      true,
+      true
+    ]
   },
-  "USD/MXN (OTC)": {
+  "CHF/JPY (OTC)": {
     "wins": 0,
-    "total": 4,
-    "ema_acc": 0.3937
-  },
-  "CAD/CHF (OTC)": {
-    "wins": 2,
-    "total": 8,
-    "ema_acc": 0.4239
-  },
-  "Bitcoin Cash (OTC)": {
-    "wins": 9,
-    "total": 17,
-    "ema_acc": 0.4474
+    "total": 2,
+    "ema_acc": 0.486,
+    "recent_outcomes": [
+      false,
+      false
+    ]
   },
   "Solana (OTC)": {
     "wins": 0,
-    "total": 7,
-    "ema_acc": 0.287
-  },
-  "Ethereum (OTC)": {
-    "wins": 9,
-    "total": 12,
-    "ema_acc": 0.6966
-  },
-  "Bitcoin (OTC)": {
-    "wins": 11,
-    "total": 15,
-    "ema_acc": 0.5935
-  },
-  "Zcash (OTC)": {
-    "wins": 3,
-    "total": 6,
-    "ema_acc": 0.5164
-  },
-  "USD/ZAR (OTC)": {
-    "wins": 2,
-    "total": 7,
-    "ema_acc": 0.4255
-  },
-  "USD/COP (OTC)": {
-    "wins": 7,
-    "total": 15,
-    "ema_acc": 0.4223
-  },
-  "Litecoin (OTC)": {
-    "wins": 4,
-    "total": 8,
-    "ema_acc": 0.5261
-  },
-  "Chainlink (OTC)": {
-    "wins": 1,
-    "total": 11,
-    "ema_acc": 0.2884
-  },
-  "Ripple (OTC)": {
-    "wins": 2,
-    "total": 4,
-    "ema_acc": 0.5476
-  },
-  "USD/ARS (OTC)": {
-    "wins": 3,
-    "total": 6,
-    "ema_acc": 0.5318
-  },
-  "Toncoin (OTC)": {
-    "wins": 15,
-    "total": 24,
-    "ema_acc": 0.475
-  },
-  "USD/JPY": {
-    "wins": 0,
-    "total": 2,
-    "ema_acc": 0.486
-  },
-  "Axie Infinity (OTC)": {
-    "wins": 0,
-    "total": 1,
-    "ema_acc": 0.54
+    "total": 3,
+    "ema_acc": 0.4374,
+    "recent_outcomes": [
+      false,
+      false,
+      false
+    ]
   }
 }

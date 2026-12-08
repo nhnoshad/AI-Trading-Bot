@@ -12,9 +12,9 @@ import joblib
 import numpy as np
 import pandas as pd
 import concurrent.futures
-from datetime import datetime, timedelta
+from datetime import datetime, timedelta, timezone
 from sklearn.model_selection import TimeSeriesSplit
-from sklearn.preprocessing import StandardScaler
+from sklearn.preprocessing import StandardScaler, LabelEncoder
 from sklearn.ensemble import RandomForestClassifier, VotingClassifier
 from sklearn.neural_network import MLPClassifier
 from sklearn.linear_model import LogisticRegression
@@ -95,7 +95,7 @@ def compute_financial_sample_weights(
     df: pd.DataFrame,
     retention_days: int = 90,
     half_life_days: float = 14.0,
-    live_trade_boost: float = 3.0,
+    live_trade_boost: float = 2.5,
     error_penalty_boost: float = 4.0,
     high_conf_threshold: float = 0.70
 ) -> np.ndarray:
@@ -127,9 +127,9 @@ def compute_financial_sample_weights(
         except Exception:
             pass
 
-    # 2. Live Trade Boost
+    # 2. Live Outcome Boost (real Quotex verified candle predictions)
     if 'source' in df.columns:
-        is_live = (df['source'] == 'live_trade') | (df['source'] == 'quotex_interception')
+        is_live = df['source'].isin(['candle_outcome', 'auto_verify', 'quotex_interception'])
         weights = np.where(is_live, weights * live_trade_boost, weights)
 
     # 3. High-Confidence Error Penalty
@@ -209,14 +209,13 @@ def train_models(X_train, y_train, sample_weight=None):
         rf.fit(X_train, y_train, sample_weight=sample_weight)
         return rf
 
-    def fit_mlp():
-        print(' -> Fitting Deep MLP Neural Network (Neuro-Embeddings)...')
+    def fit_mlp(X_tr=X_train, y_tr=y_train):
         mlp = MLPClassifier(
             hidden_layer_sizes=(128, 64, 32),
             activation='relu',
             solver='adam',
             alpha=0.005,
-            batch_size=64,
+            batch_size='auto',
             learning_rate='adaptive',
             learning_rate_init=0.002,
             max_iter=300,
@@ -224,9 +223,61 @@ def train_models(X_train, y_train, sample_weight=None):
             early_stopping=False,
             random_state=42
         )
-        mlp.fit(X_train, y_train)
+        mlp.fit(X_tr, y_tr)
         return mlp
 
+    # Out-of-Fold (OOF) predictions via TimeSeriesSplit so Meta-Learner has zero in-sample leakage
+    print('Generating Out-of-Fold predictions for leak-free Meta-Learner...')
+    n_cols = 5 if CATBOOST_AVAILABLE else 4
+    oof_preds = np.full((len(X_train), n_cols), np.nan)
+    tscv = TimeSeriesSplit(n_splits=4)
+    w_arr = np.asarray(sample_weight) if sample_weight is not None else np.ones(len(X_train))
+    for tr_idx, va_idx in tscv.split(X_train):
+        X_tr_f, y_tr_f, w_tr_f = X_train[tr_idx], y_train[tr_idx], w_arr[tr_idx]
+        X_va_f = X_train[va_idx]
+        if len(np.unique(y_tr_f)) < 2:
+            continue
+        m_xgb_f = XGBClassifier(
+            n_estimators=250, max_depth=5, learning_rate=0.04,
+            subsample=0.8, colsample_bytree=0.8, min_child_weight=6,
+            gamma=0.15, reg_alpha=0.2, reg_lambda=1.5,
+            tree_method='hist', scale_pos_weight=1, random_state=42,
+            eval_metric='logloss', verbosity=0
+        )
+        m_xgb_f.fit(X_tr_f, y_tr_f, sample_weight=w_tr_f)
+
+        m_lgbm_f = LGBMClassifier(
+            n_estimators=250, max_depth=5, learning_rate=0.04,
+            boosting_type='goss', max_bin=127,
+            num_leaves=24, subsample=1.0, colsample_bytree=0.8,
+            min_child_samples=20, reg_alpha=0.2, reg_lambda=0.2,
+            random_state=42, verbosity=-1
+        )
+        m_lgbm_f.fit(X_tr_f, y_tr_f, sample_weight=w_tr_f)
+
+        m_rf_f = RandomForestClassifier(
+            n_estimators=250, max_depth=9, min_samples_split=12,
+            min_samples_leaf=6, max_features='sqrt',
+            class_weight='balanced', random_state=42, n_jobs=-1
+        )
+        m_rf_f.fit(X_tr_f, y_tr_f, sample_weight=w_tr_f)
+
+        m_mlp_f = fit_mlp(X_tr_f, y_tr_f)
+
+        fold_cols = [m_xgb_f.predict_proba(X_va_f)[:, 1], m_lgbm_f.predict_proba(X_va_f)[:, 1]]
+        if CATBOOST_AVAILABLE:
+            m_cb_f = CatBoostClassifier(
+                iterations=250, depth=5, learning_rate=0.04,
+                border_count=128, bootstrap_type='MVS',
+                l2_leaf_reg=5.0, random_strength=1.5,
+                thread_count=-1, verbose=0, random_seed=42
+            )
+            m_cb_f.fit(X_tr_f, y_tr_f, sample_weight=w_tr_f)
+            fold_cols.append(m_cb_f.predict_proba(X_va_f)[:, 1])
+        fold_cols.extend([m_rf_f.predict_proba(X_va_f)[:, 1], m_mlp_f.predict_proba(X_va_f)[:, 1]])
+        oof_preds[va_idx, :len(fold_cols)] = np.column_stack(fold_cols)
+
+    print(' -> Fitting Deep MLP Neural Network (Neuro-Embeddings)...')
     with concurrent.futures.ThreadPoolExecutor(max_workers=5) as executor:
         f_xgb = executor.submit(fit_xgb)
         f_lgbm = executor.submit(fit_lgbm)
@@ -242,32 +293,29 @@ def train_models(X_train, y_train, sample_weight=None):
 
     print('[Parallel Execution] All 5 base models fitted successfully.')
 
-    # Train Level-2 Stacking Meta-Learner (Logistic Regression on probability outputs)
-    print('Training Level-2 Stacking Meta-Learner (L2 Regularized)...')
-    p_xgb = xgb.predict_proba(X_train)[:, 1]
-    p_lgbm = lgbm.predict_proba(X_train)[:, 1]
-    p_rf = rf.predict_proba(X_train)[:, 1]
-    p_mlp = mlp.predict_proba(X_train)[:, 1]
-
+    # Train Level-2 Stacking Meta-Learner strictly on leak-free OOF predictions
+    print('Training Level-2 Stacking Meta-Learner (L2 Regularized, Out-of-Fold)...')
     if cb is not None:
-        p_cb = cb.predict_proba(X_train)[:, 1]
-        meta_X = np.column_stack([p_xgb, p_lgbm, p_cb, p_rf, p_mlp])
         estimators = [('xgb', xgb), ('lgbm', lgbm), ('cb', cb), ('rf', rf), ('mlp', mlp)]
         weights = [0.24, 0.20, 0.22, 0.16, 0.18]
     else:
-        meta_X = np.column_stack([p_xgb, p_lgbm, p_rf, p_mlp])
         estimators = [('xgb', xgb), ('lgbm', lgbm), ('rf', rf), ('mlp', mlp)]
         weights = [0.30, 0.28, 0.20, 0.22]
+        oof_preds = oof_preds[:, [0, 1, -2, -1]]
 
-    meta_model = LogisticRegression(C=1.5, penalty='l2', solver='lbfgs', max_iter=250, random_state=42)
-    meta_model.fit(meta_X, y_train)
+    meta_model = LogisticRegression(C=0.5, solver='lbfgs', max_iter=250, random_state=42)
+    oof_mask = ~np.isnan(oof_preds).any(axis=1)
+    if np.sum(oof_mask) >= 50 and len(np.unique(y_train[oof_mask])) >= 2:
+        meta_model.fit(oof_preds[oof_mask], y_train[oof_mask])
+    else:
+        meta_X = np.column_stack([m.predict_proba(X_train)[:, 1] for _, m in estimators])
+        meta_model.fit(meta_X, y_train)
 
-    ensemble = VotingClassifier(
-        estimators=estimators,
-        voting='soft',
-        weights=weights
-    )
-    ensemble.fit(X_train, y_train)
+    ensemble = VotingClassifier(estimators=estimators, voting='soft', weights=weights)
+    ensemble.estimators_ = [m for _, m in estimators]
+    ensemble.named_estimators_ = dict(estimators)
+    ensemble.le_ = LabelEncoder().fit(y_train)
+    ensemble.classes_ = ensemble.le_.classes_
 
     return ensemble, xgb, lgbm, cb, rf, mlp, meta_model
 

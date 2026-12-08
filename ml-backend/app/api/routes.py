@@ -20,6 +20,12 @@ from app.services.indicators import calculate_indicators, FEATURE_COLUMNS, get_i
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+TIMEFRAME_SECONDS = {
+    '5s': 5, '10s': 10, '15s': 15, '30s': 30,
+    '1m': 60, '2m': 120, '3m': 180, '5m': 300,
+    '10m': 600, '15m': 900, '30m': 1800, '1h': 3600,
+}
+
 # ── Pydantic Schemas ─────────────────────────────────────────────────────────
 
 class Candle(BaseModel):
@@ -95,47 +101,71 @@ async def predict(request: PredictRequest, db: Session = Depends(get_db)):
             micro_ticks=request.micro_ticks
         )
 
-        # Auto-verify all matured unverified BUY/SELL signals for this pair (>= 65s old)
-        # 65 seconds = 1 full 1-minute candle (60s) + 5s grace period.
-        # This ensures the signal's candle has COMPLETELY closed before comparing prices.
-        # Using 30s was wrong: a signal from 30s ago is still inside the same open candle,
-        # so current_close ≈ entry_price → nearly always recorded as WIN regardless of reality.
-        cutoff_verify = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=65)
+        # Auto-verify matured unverified BUY/SELL signals for this pair after bar close + 15s grace
+        # (so /record-candle-outcome from the extension arrives first without duplicate learning)
+        now_utc = datetime.now(timezone.utc).replace(tzinfo=None)
+        min_cutoff = now_utc - timedelta(seconds=15)
         matured_signals = (
             db.query(Signal)
             .filter(
                 Signal.pair == request.pair,
                 Signal.signal.in_(['BUY', 'SELL']),
                 Signal.verified_outcome.is_(None),
-                Signal.timestamp <= cutoff_verify
+                Signal.timestamp <= min_cutoff
             )
             .order_by(Signal.timestamp.asc())
-            .limit(10)
+            .limit(15)
             .all()
         )
         current_close = result['entry_price']
+        retrained_in_verify = False
         for prev_sig in matured_signals:
-            if prev_sig.entry_price and current_close != prev_sig.entry_price:
-                # In binary options, any non-zero price difference (> 1e-8) is an active WIN/LOSS.
-                # If exact flat tie (diff <= 1e-8), skip to avoid recording ambiguous tie as loss.
-                price_diff = abs(current_close - prev_sig.entry_price)
-                if price_diff <= 1e-8:
-                    continue
-                went_up = current_close > prev_sig.entry_price
-                auto_res = 'WIN' if (
-                    (prev_sig.signal == 'BUY' and went_up) or
-                    (prev_sig.signal == 'SELL' and not went_up)
-                ) else 'LOSS'
-                learner.record_outcome_and_learn(
-                    db=db,
-                    signal_id=prev_sig.id,
-                    pair=prev_sig.pair,
-                    direction=prev_sig.signal,
-                    result=auto_res,
-                    confidence=prev_sig.confidence,
-                    timeframe=prev_sig.timeframe,
-                    source='auto_verify'
-                )
+            sig_tf_sec = TIMEFRAME_SECONDS.get((prev_sig.timeframe or '1m').lower(), 60)
+            age_sec = (now_utc - prev_sig.timestamp).total_seconds()
+            if age_sec < (sig_tf_sec + 15):
+                continue
+
+            if not prev_sig.entry_price or not current_close:
+                continue
+
+            # Idempotency check: never create a second LearningSample for the same signal_id
+            existing_sample = (
+                db.query(LearningSample)
+                .filter(LearningSample.signal_id == prev_sig.id)
+                .first()
+            )
+            if existing_sample:
+                prev_sig.verified_outcome = existing_sample.actual_outcome
+                db.commit()
+                continue
+
+            price_diff = abs(current_close - prev_sig.entry_price)
+            if price_diff <= 1e-8:
+                if age_sec >= max(120, sig_tf_sec * 2):
+                    prev_sig.verified_outcome = 'TIE'
+                    db.commit()
+                continue
+
+            went_up = current_close > prev_sig.entry_price
+            auto_res = 'WIN' if (
+                (prev_sig.signal == 'BUY' and went_up) or
+                (prev_sig.signal == 'SELL' and not went_up)
+            ) else 'LOSS'
+            learn_res = learner.record_outcome_and_learn(
+                db=db,
+                signal_id=prev_sig.id,
+                pair=prev_sig.pair,
+                direction=prev_sig.signal,
+                result=auto_res,
+                confidence=prev_sig.confidence,
+                timeframe=prev_sig.timeframe,
+                source='auto_verify'
+            )
+            if learn_res.get('auto_retrained'):
+                retrained_in_verify = True
+
+        if retrained_in_verify:
+            get_predictor().reload_models()
 
         # Persist current signal to DB
         features_dict = result.pop('features', {})
@@ -213,51 +243,73 @@ async def log_trade(request: LogTradeRequest, db: Session = Depends(get_db)):
         else:
             calc_pnl = 0.0
 
+    trade_mode = request.mode if request.mode in ('PREDICTION', 'TEST', 'MANUAL') else 'PREDICTION'
+    if request.signal_id:
+        existing_trade = db.query(Trade).filter(Trade.signal_id == request.signal_id).first()
+        if existing_trade:
+            return {
+                'logged': True,
+                'duplicate': True,
+                'trade_id': existing_trade.id,
+                'pnl': existing_trade.pnl,
+                'learning_update': {'recorded': False, 'reason': 'duplicate_signal_id'}
+            }
+
     trade = Trade(
         signal_id=request.signal_id,
         pair=request.pair,
-        direction=request.direction,
+        direction=request.direction.upper(),
         amount=request.amount,
         duration=request.duration,
         entry_price=request.entry_price,
         exit_price=request.exit_price,
         result=request.result,
         pnl=calc_pnl,
-        mode=request.mode if request.mode in ('PREDICTION', 'TEST') else 'PREDICTION'
+        mode=trade_mode
     )
     db.add(trade)
     db.commit()
     db.refresh(trade)
 
-    # Update daily stats
-    today_str = date.today().isoformat()
-    daily = db.query(DailyStat).filter(DailyStat.date == today_str).first()
-    if not daily:
-        daily = DailyStat(date=today_str, total_trades=0, wins=0, losses=0, win_rate=0.0, total_pnl=0.0)
-        db.add(daily)
+    # Update daily stats only for completed PREDICTION outcomes
+    if trade_mode == 'PREDICTION' and request.result in ('WIN', 'LOSS'):
+        today_str = date.today().isoformat()
+        daily = db.query(DailyStat).filter(DailyStat.date == today_str).first()
+        if not daily:
+            daily = DailyStat(date=today_str, total_trades=0, wins=0, losses=0, win_rate=0.0, total_pnl=0.0)
+            db.add(daily)
 
-    daily.total_trades = (daily.total_trades or 0) + 1
-    if request.result == 'WIN':
-        daily.wins = (daily.wins or 0) + 1
-    elif request.result == 'LOSS':
-        daily.losses = (daily.losses or 0) + 1
-    daily.total_pnl = round((daily.total_pnl or 0.0) + calc_pnl, 2)
-    if daily.total_trades > 0:
-        daily.win_rate = round(daily.wins / daily.total_trades * 100, 2)
-    db.commit()
+        daily.total_trades = (daily.total_trades or 0) + 1
+        if request.result == 'WIN':
+            daily.wins = (daily.wins or 0) + 1
+        else:
+            daily.losses = (daily.losses or 0) + 1
+        daily.total_pnl = round((daily.total_pnl or 0.0) + calc_pnl, 2)
+        if daily.total_trades > 0:
+            daily.win_rate = round(daily.wins / daily.total_trades * 100, 2)
+        db.commit()
 
-    # Feed result into the Adaptive Learning Engine (35-day rolling store + weight update)
+    # Feed strictly into PREDICTION adaptive learning only if not already learned
     learner = get_adaptive_learner()
-    learn_info = learner.record_outcome_and_learn(
-        db=db,
-        signal_id=request.signal_id,
-        pair=request.pair,
-        direction=request.direction,
-        result=request.result or 'PENDING',
-        source='live_trade'
-    )
-    if learn_info.get('auto_retrained'):
-        get_predictor().reload_models()
+    learn_info = {'recorded': False, 'reason': 'skipped_non_prediction_or_pending', 'weights': learner.weights}
+    if trade_mode == 'PREDICTION' and request.result in ('WIN', 'LOSS'):
+        existing_sample = (
+            db.query(LearningSample).filter(LearningSample.signal_id == request.signal_id).first()
+            if request.signal_id else None
+        )
+        if existing_sample:
+            learn_info = {'recorded': False, 'reason': 'already_verified', 'weights': learner.weights}
+        else:
+            learn_info = learner.record_outcome_and_learn(
+                db=db,
+                signal_id=request.signal_id,
+                pair=request.pair,
+                direction=request.direction.upper(),
+                result=request.result,
+                source='candle_outcome'
+            )
+            if learn_info.get('auto_retrained'):
+                get_predictor().reload_models()
 
     return {
         'logged': True,
@@ -274,30 +326,57 @@ async def record_candle_outcome(request: CandleOutcomeRequest, db: Session = Dep
     update prediction accuracy stats, and feed into the continuous adaptive learning engine.
     """
     try:
-        # 1. Update signal if signal_id exists
+        learner = get_adaptive_learner()
+
+        # If direction is WAIT or result is not WIN/LOSS, mark signal outcome if given and exit early
+        if not request.direction or request.direction.upper() not in ('BUY', 'SELL') or request.result not in ('WIN', 'LOSS'):
+            if request.signal_id:
+                signal_obj = db.query(Signal).filter(Signal.id == request.signal_id).first()
+                if signal_obj and not signal_obj.verified_outcome and request.result:
+                    signal_obj.verified_outcome = request.result
+                    db.commit()
+            return {
+                'success': True,
+                'recorded_trade': False,
+                'reason': 'WAIT / SKIP signals are not actual trades and are not scored as losses',
+                'weights': learner.weights
+            }
+
+        # Idempotency guard 1: never insert duplicate Trade rows for the same signal_id
+        if request.signal_id:
+            existing_trade = db.query(Trade).filter(Trade.signal_id == request.signal_id).first()
+            if existing_trade:
+                return {
+                    'success': True,
+                    'duplicate': True,
+                    'recorded_trade': False,
+                    'trade_id': existing_trade.id,
+                    'result': existing_trade.result,
+                    'pair': existing_trade.pair,
+                    'entry_price': existing_trade.entry_price,
+                    'exit_price': existing_trade.exit_price,
+                    'learning_update': {
+                        'recorded': False,
+                        'reason': 'duplicate_signal_id',
+                        'weights': learner.weights
+                    }
+                }
+
+        # 1. Update signal verified_outcome if signal_id exists
         if request.signal_id:
             signal_obj = db.query(Signal).filter(Signal.id == request.signal_id).first()
             if signal_obj:
                 signal_obj.verified_outcome = request.result
                 db.commit()
 
-        # If direction is WAIT or result is not WIN/LOSS, do NOT record as a trade or loss!
-        if not request.direction or request.direction.upper() not in ('BUY', 'SELL') or request.result not in ('WIN', 'LOSS'):
-            return {
-                'success': True,
-                'recorded_trade': False,
-                'reason': 'WAIT / SKIP signals are not actual trades and are not scored as losses',
-                'weights': get_adaptive_learner().weights
-            }
-
         # 2. Record in Trade table under mode='PREDICTION' so stats and history reflect it
         pnl = 1.0 if request.result == 'WIN' else -1.0
         trade = Trade(
             signal_id=request.signal_id,
             pair=request.pair,
-            direction=request.direction,
+            direction=request.direction.upper(),
             amount=1.0,
-            duration=request.duration or 60,
+            duration=request.duration or TIMEFRAME_SECONDS.get((request.timeframe or '1m').lower(), 60),
             entry_price=request.entry_price,
             exit_price=request.exit_price,
             result=request.result,
@@ -324,24 +403,36 @@ async def record_candle_outcome(request: CandleOutcomeRequest, db: Session = Dep
             daily.win_rate = round(daily.wins / daily.total_trades * 100, 2)
         db.commit()
 
-        # 4. Feed result into the Adaptive Learning Engine
-        # Note: learner auto-retrieves features_json & model_preds_json from Signal DB via signal_id.
-        learner = get_adaptive_learner()
-        learn_info = learner.record_outcome_and_learn(
-            db=db,
-            signal_id=request.signal_id,
-            pair=request.pair,
-            direction=request.direction,
-            result=request.result,
-            confidence=request.confidence or 70.0,
-            timeframe=request.timeframe or '1m',
-            source='candle_outcome'
+        # 4. Feed result into Adaptive Learning Engine (skip if auto_verify already learned this signal_id)
+        existing_sample = (
+            db.query(LearningSample).filter(LearningSample.signal_id == request.signal_id).first()
+            if request.signal_id else None
         )
-        if learn_info.get('auto_retrained'):
-            get_predictor().reload_models()
+        if existing_sample:
+            learn_info = {
+                'recorded': False,
+                'already_learned': True,
+                'reason': 'already_verified_by_auto_verify',
+                'weights': learner.weights
+            }
+        else:
+            learn_info = learner.record_outcome_and_learn(
+                db=db,
+                signal_id=request.signal_id,
+                pair=request.pair,
+                direction=request.direction.upper(),
+                result=request.result,
+                confidence=request.confidence or 70.0,
+                timeframe=request.timeframe or '1m',
+                source='candle_outcome'
+            )
+            if learn_info.get('auto_retrained'):
+                get_predictor().reload_models()
 
         return {
             'success': True,
+            'recorded_trade': True,
+            'trade_id': trade.id,
             'result': request.result,
             'pair': request.pair,
             'entry_price': request.entry_price,
@@ -355,8 +446,13 @@ async def record_candle_outcome(request: CandleOutcomeRequest, db: Session = Dep
 
 @router.get('/stats')
 async def get_stats(db: Session = Depends(get_db)):
-    """Get overall and daily trading statistics + equity curve."""
-    trades = db.query(Trade).order_by(Trade.id.asc()).all()
+    """Get overall and daily PREDICTION statistics + equity curve."""
+    trades = (
+        db.query(Trade)
+        .filter(Trade.mode == 'PREDICTION', Trade.result.in_(['WIN', 'LOSS']))
+        .order_by(Trade.id.asc())
+        .all()
+    )
     signals_count = db.query(Signal).count()
     total = len(trades)
     wins = sum(1 for t in trades if t.result == 'WIN')
@@ -487,7 +583,9 @@ async def get_trades(
     if result and result != 'ALL':
         q = q.filter(Trade.result == result)
     rows = q.order_by(Trade.id.desc()).limit(limit).all()
-    all_pairs = [p[0] for p in db.query(Trade.pair).distinct().all() if p[0]]
+    all_pairs = [
+        p[0] for p in db.query(Trade.pair).filter(Trade.mode == 'PREDICTION').distinct().all() if p[0]
+    ]
     all_pairs.sort()
     return {
         'trades': [
@@ -523,6 +621,7 @@ async def get_signals(limit: int = Query(50, ge=1, le=200), db: Session = Depend
                 'timestamp': (s.timestamp.isoformat() + 'Z') if s.timestamp else None,
                 'pair': s.pair,
                 'timeframe': s.timeframe,
+                'recommended_duration': s.recommended_duration or TIMEFRAME_SECONDS.get((s.timeframe or '1m').lower(), 60),
                 'signal': s.signal,
                 'confidence': s.confidence,
                 'strength': s.strength,
@@ -592,7 +691,24 @@ async def run_backtest_endpoint(request: BacktestRequest):
     predictor = get_predictor()
 
     if os.path.exists(mem_csv) and predictor.model is not None and predictor.scaler is not None:
-        df = pd.read_csv(mem_csv).tail(1000)
+        df = pd.read_csv(mem_csv)
+        period_days = {'7d': 7, '14d': 14, '30d': 30, '60d': 60, '90d': 90}.get(str(request.period).lower(), 30)
+        if 'timestamp' in df.columns:
+            ts_series = pd.to_datetime(df['timestamp'], errors='coerce')
+            cutoff_ts = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(days=period_days)
+            df_period = df[ts_series >= cutoff_ts]
+            if len(df_period) >= 50:
+                df = df_period
+
+        pair_filter_used = request.pair
+        if 'pair' in df.columns and request.pair and request.pair.upper() != 'ALL':
+            df_pair = df[df['pair'].astype(str).str.contains(request.pair.split(' ')[0].replace('/', ''), case=False, na=False) | (df['pair'] == request.pair)]
+            if len(df_pair) >= 30:
+                df = df_pair
+            else:
+                pair_filter_used = f"{request.pair} (all pairs fallback; <30 samples)"
+
+        df = df.dropna(subset=['label']).tail(1000)
         X = df[FEATURE_COLUMNS].fillna(0.0).values
         y_true = df['label'].astype(int).values
         X_s = predictor.scaler.transform(X)
@@ -644,7 +760,7 @@ async def run_backtest_endpoint(request: BacktestRequest):
         step = max(1, len(equity_curve) // 60)
         return {
             'strategy': request.strategy,
-            'pair': request.pair,
+            'pair': pair_filter_used,
             'timeframe': request.timeframe,
             'period': request.period,
             'win_rate': win_rate,

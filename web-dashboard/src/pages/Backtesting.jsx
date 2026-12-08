@@ -2,7 +2,14 @@ import React, { useState } from 'react'
 import { tradingApi } from '../services/api'
 
 export default function Backtesting() {
-  const [form, setForm] = useState({ pair: 'EURUSD', timeframe: '1m', period: '30d', strategy: 'default' })
+  const [form, setForm] = useState({
+    pair: 'EURUSD',
+    timeframe: '1m',
+    period: '30d',
+    strategy: 'default',
+    confidence_threshold: 65,
+    trade_amount: 1.0
+  })
   const [result, setResult] = useState(null)
   const [loading, setLoading] = useState(false)
 
@@ -58,9 +65,26 @@ export default function Backtesting() {
               { label: 'Win Rate', value: result.win_rate + '%', color: 'text-green-400' },
               { label: 'Predictions Evaluated', value: result.total_trades },
               { label: 'Profit Factor', value: result.profit_factor },
-              { label: 'Win/Loss Ratio', value: ((result.win_rate || 50) / Math.max(1, 100 - (result.win_rate || 50))).toFixed(2) + 'x', color: 'text-[#00d4ff]' },
+              {
+                label: 'Win/Loss Ratio',
+                value: (() => {
+                  const w = result.wins ?? Math.round((result.total_trades || 0) * (result.win_rate || 0) / 100);
+                  const l = result.losses ?? Math.max(0, (result.total_trades || 0) - w);
+                  return (l > 0 ? (w / l).toFixed(2) : (w > 0 ? w.toFixed(1) : '1.00')) + 'x';
+                })(),
+                color: 'text-[#00d4ff]'
+              },
               { label: 'Consistency Ratio', value: result.sharpe_ratio },
-              { label: 'Net Win Score', value: `${Math.round((result.total_trades || 0) * (result.win_rate || 0) / 100) - ((result.total_trades || 0) - Math.round((result.total_trades || 0) * (result.win_rate || 0) / 100))} Wins`, color: 'text-green-400' }
+              { label: 'Max Drawdown', value: result.max_drawdown !== undefined ? `${result.max_drawdown}` : '0' },
+              {
+                label: 'Net Win Score',
+                value: (() => {
+                  const w = result.wins ?? Math.round((result.total_trades || 0) * (result.win_rate || 0) / 100);
+                  const l = result.losses ?? Math.max(0, (result.total_trades || 0) - w);
+                  return `${w - l >= 0 ? '+' : ''}${w - l} Wins`;
+                })(),
+                color: 'text-green-400'
+              }
             ].map(m => (
               <div key={m.label} className="bg-[#0d0d1a] rounded-lg p-3 text-center">
                 <div className={`text-xl font-bold ${m.color || 'text-white'}`}>{m.value}</div>

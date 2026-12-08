@@ -151,6 +151,23 @@
     return typeof n === 'number' && Number.isFinite(n) && n > 0.00001 && n < 1000000;
   }
 
+  function parseArrayCandle(item) {
+    if (!Array.isArray(item) || item.length < 5) return null;
+    if (!isLikelyTimestamp(item[0]) || !isLikelyPrice(item[1]) || !isLikelyPrice(item[2]) || !isLikelyPrice(item[3]) || !isLikelyPrice(item[4])) {
+      return null;
+    }
+    const ts = item[0] < 1e11 ? Math.round(item[0] * 1000) : Math.round(item[0]);
+    const v1 = item[1], v2 = item[2], v3 = item[3], v4 = item[4];
+    const high = Math.max(v1, v2, v3, v4);
+    const low = Math.min(v1, v2, v3, v4);
+    const open = v1;
+    // Detect [ts, O, C, H, L] (Quotex) vs [ts, O, H, L, C] (standard OHLC) cleanly
+    const isOchl = (v3 === high && v4 === low);
+    const isOhlc = (v2 === high && v3 === low);
+    const close = isOchl ? v2 : (isOhlc ? v4 : v2);
+    return { timestamp: ts, open, high, low, close, volume: item[5] || 1000 };
+  }
+
   function extractFromNode(node, inheritedAsset) {
     if (!node) return;
 
@@ -200,20 +217,14 @@
       }
 
       // Pattern D: Array candle [timestamp, open, close, high, low] or [timestamp, open, high, low, close]
-      if (node.length >= 5 && isLikelyTimestamp(node[0]) && isLikelyPrice(node[1]) && isLikelyPrice(node[2]) && isLikelyPrice(node[3]) && isLikelyPrice(node[4])) {
-        const ts = node[0] < 1e11 ? Math.round(node[0] * 1000) : Math.round(node[0]);
-        const v1 = node[1], v2 = node[2], v3 = node[3], v4 = node[4];
-        const high = Math.max(v1, v2, v3, v4);
-        const low = Math.min(v1, v2, v3, v4);
-        const open = v1;
-        // In Quotex array candles [ts, open, close, high, low], index 2 is close (or index 4 if OHLC)
-        const close = (v3 === high || v4 === low) ? v2 : v4;
+      const singleCandle = parseArrayCandle(node);
+      if (singleCandle) {
         window.postMessage({
           source: 'AI_BOT_WS_CANDLE',
           asset: inheritedAsset,
-          candle: { timestamp: ts, open, high, low, close, volume: node[5] || 1000 }
+          candle: singleCandle
         }, '*');
-        emitTick(inheritedAsset, close, ts);
+        emitTick(inheritedAsset, singleCandle.close, singleCandle.timestamp);
         return;
       }
 
@@ -222,16 +233,8 @@
         const batchCandles = [];
         const slice = node.length > 150 ? node.slice(-150) : node;
         for (let i = 0; i < slice.length; i++) {
-          const item = slice[i];
-          if (Array.isArray(item) && item.length >= 5 && isLikelyTimestamp(item[0])) {
-            const ts = item[0] < 1e11 ? Math.round(item[0] * 1000) : Math.round(item[0]);
-            const v1 = item[1], v2 = item[2], v3 = item[3], v4 = item[4];
-            const high = Math.max(v1, v2, v3, v4);
-            const low = Math.min(v1, v2, v3, v4);
-            const open = v1;
-            const close = (v3 === high || v4 === low) ? v2 : v4;
-            batchCandles.push({ timestamp: ts, open, high, low, close, volume: item[5] || 1000 });
-          }
+          const c = parseArrayCandle(slice[i]);
+          if (c) batchCandles.push(c);
         }
         if (batchCandles.length > 0) {
           window.postMessage({

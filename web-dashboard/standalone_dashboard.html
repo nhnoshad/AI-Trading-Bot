@@ -256,7 +256,7 @@
       <!-- ==================== TAB 3: BACKTESTING ==================== -->
       <section id="tab-backtest" class="hidden space-y-6">
         <div class="bg-[#1a1a2e] rounded-xl p-6 border border-[#2a2a3e] space-y-4">
-          <h2 class="font-semibold text-[#00d4ff] text-sm">⚙️ Backtest Strategy on 35-Day Rolling Historical Data</h2>
+          <h2 class="font-semibold text-[#00d4ff] text-sm">⚙️ Backtest Strategy on 90-Day Rolling Historical Data</h2>
           <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
             <div>
               <label class="text-xs text-gray-400 block mb-1">Market Pair</label>
@@ -328,13 +328,13 @@
       <section id="tab-model" class="hidden space-y-6">
         <div class="flex flex-wrap items-center justify-between gap-4 bg-[#1a1a2e] p-5 rounded-xl border border-[#2a2a3e]">
           <div>
-            <h2 class="font-bold text-white text-base">🧠 4-Stage Adaptive AI Engine (Fast Analyze → Measure → 35d Memory → Learn)</h2>
+            <h2 class="font-bold text-white text-base">🧠 4-Stage Adaptive AI Engine (Fast Analyze → Measure → 90d Memory → Learn)</h2>
             <p class="text-xs text-gray-400 mt-1">
-              Saves &ge; 1 Month (35 Days) of indicator snapshots & real outcomes. Automatically shifts ensemble weights & retrains.
+              Saves up to 3 Months (90 Days) of indicator snapshots &amp; real outcomes. Automatically shifts ensemble weights &amp; retrains.
             </p>
           </div>
           <button onclick="triggerManualRetrain()" id="retrain-btn" class="px-4 py-2 bg-[#00d4ff] text-[#0d0d1a] font-bold rounded-lg text-xs hover:bg-[#00b8d4]">
-            🔄 Retrain Now on 1-Month Memory
+            🔄 Retrain Now on 90-Day Memory
           </button>
         </div>
 
@@ -370,7 +370,7 @@
                 <div class="text-[11px] text-gray-500">Samples Stored</div>
               </div>
               <div class="bg-[#0d0d1a] p-3 rounded-lg">
-                <div class="text-xl font-bold text-[#00d4ff]" id="mp-mem-days">35 Days</div>
+                <div class="text-xl font-bold text-[#00d4ff]" id="mp-mem-days">90 Days</div>
                 <div class="text-[11px] text-gray-500">Retention Window</div>
               </div>
               <div class="bg-[#0d0d1a] p-3 rounded-lg">
@@ -388,18 +388,26 @@
           <div class="bg-[#1a1a2e] p-5 rounded-xl border border-[#2a2a3e] space-y-3">
             <h3 class="font-semibold text-[#00d4ff] text-sm">⚖️ Outcome-Adapted Ensemble Weights</h3>
             <p class="text-xs text-gray-400">Weights automatically adjust after every trade toward the most accurate model.</p>
-            <div class="grid grid-cols-3 gap-3 text-center">
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-2 text-center">
               <div class="bg-[#0d0d1a] p-3 rounded-lg border border-green-500/20">
-                <div class="text-xl font-bold text-green-400" id="mp-w-xgb">40%</div>
-                <div class="text-xs text-gray-400">XGBoost</div>
+                <div class="text-lg font-bold text-green-400" id="mp-w-xgb">24%</div>
+                <div class="text-[11px] text-gray-400">XGBoost</div>
               </div>
               <div class="bg-[#0d0d1a] p-3 rounded-lg border border-cyan-500/20">
-                <div class="text-xl font-bold text-[#00d4ff]" id="mp-w-lgbm">35%</div>
-                <div class="text-xs text-gray-400">LightGBM</div>
+                <div class="text-lg font-bold text-[#00d4ff]" id="mp-w-lgbm">20%</div>
+                <div class="text-[11px] text-gray-400">LightGBM</div>
+              </div>
+              <div class="bg-[#0d0d1a] p-3 rounded-lg border border-yellow-500/20">
+                <div class="text-lg font-bold text-yellow-400" id="mp-w-cb">22%</div>
+                <div class="text-[11px] text-gray-400">CatBoost</div>
               </div>
               <div class="bg-[#0d0d1a] p-3 rounded-lg border border-purple-500/20">
-                <div class="text-xl font-bold text-purple-400" id="mp-w-rf">25%</div>
-                <div class="text-xs text-gray-400">Random Forest</div>
+                <div class="text-lg font-bold text-purple-400" id="mp-w-rf">16%</div>
+                <div class="text-[11px] text-gray-400">Random Forest</div>
+              </div>
+              <div class="bg-[#0d0d1a] p-3 rounded-lg border border-pink-500/20">
+                <div class="text-lg font-bold text-pink-400" id="mp-w-mlp">18%</div>
+                <div class="text-[11px] text-gray-400">Deep MLP</div>
               </div>
             </div>
           </div>
@@ -424,7 +432,7 @@
           </div>
 
           <div class="bg-[#1a1a2e] rounded-xl p-5 border border-[#2a2a3e]">
-            <h3 class="font-semibold text-sm text-white mb-3">Top Feature Importance (28 Indicators)</h3>
+            <h3 class="font-semibold text-sm text-white mb-3">Top Feature Importance (38 Indicators)</h3>
             <div id="mp-features-list" class="space-y-2 text-xs"></div>
           </div>
         </div>
@@ -509,7 +517,7 @@
         dashboard: 'AI Prediction & Accuracy Dashboard',
         history: 'Prediction Outcome History & Verification',
         backtest: 'Prediction Accuracy Backtest Simulator',
-        model: 'AI Model Performance & 35-Day Continuous Learning',
+        model: 'AI Model Performance & 90-Day Continuous Learning',
         settings: 'AI Prediction & Safety Controls',
         login: 'Account Authentication'
       };
@@ -719,18 +727,21 @@
       }
       const sig = lastSignalObj || { signal_id: null, pair: 'EURUSD', signal: 'BUY', entry_price: 1.0854 };
       const dir = sig.signal === 'SELL' ? 'SELL' : 'BUY';
-      await fetch(API_BASE + '/api/log-trade', {
+      const entryP = sig.entry_price || 1.0854;
+      const exitDelta = (result === 'WIN' ? 1 : -1) * (dir === 'BUY' ? 0.0005 : -0.0005);
+      await fetch(API_BASE + '/api/record-candle-outcome', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           signal_id: sig.signal_id || sig.id || null,
           pair: sig.pair || 'EURUSD',
+          timeframe: sig.timeframe || '1m',
           direction: dir,
-          amount: 1.0,
-          duration: 60,
-          entry_price: sig.entry_price || 1.0854,
+          entry_price: entryP,
+          exit_price: Number((entryP + exitDelta).toFixed(5)),
           result,
-          mode: 'PREDICTION'
+          confidence: sig.confidence || 70.0,
+          duration: sig.recommended_duration || 60
         })
       });
       await refreshAll();
@@ -818,8 +829,8 @@
       });
       if (resp.ok) {
         const r = await resp.json();
-        const wins = Math.round((r.total_trades || 0) * (r.win_rate || 0) / 100);
-        const losses = (r.total_trades || 0) - wins;
+        const wins = r.wins !== undefined ? r.wins : Math.round((r.total_trades || 0) * (r.win_rate || 0) / 100);
+        const losses = r.losses !== undefined ? r.losses : Math.max(0, (r.total_trades || 0) - wins);
         const netWins = wins - losses;
         const ratio = losses > 0 ? (wins / losses).toFixed(2) : (wins > 0 ? wins.toFixed(1) : '1.00');
 
@@ -848,9 +859,13 @@
       document.getElementById('mp-r7').textContent = (p.rolling_accuracy?.last_7d || p.overall_accuracy) + '%';
       document.getElementById('mp-r30').textContent = (p.rolling_accuracy?.last_30d || p.overall_accuracy) + '%';
 
-      document.getElementById('mp-w-xgb').textContent = Math.round((p.dynamic_weights?.xgb || 0.4) * 100) + '%';
-      document.getElementById('mp-w-lgbm').textContent = Math.round((p.dynamic_weights?.lgbm || 0.35) * 100) + '%';
-      document.getElementById('mp-w-rf').textContent = Math.round((p.dynamic_weights?.rf || 0.25) * 100) + '%';
+      document.getElementById('mp-w-xgb').textContent = Math.round((p.dynamic_weights?.xgb || 0.24) * 100) + '%';
+      document.getElementById('mp-w-lgbm').textContent = Math.round((p.dynamic_weights?.lgbm || 0.20) * 100) + '%';
+      const cbEl = document.getElementById('mp-w-cb');
+      if (cbEl) cbEl.textContent = Math.round((p.dynamic_weights?.cb || 0.22) * 100) + '%';
+      document.getElementById('mp-w-rf').textContent = Math.round((p.dynamic_weights?.rf || 0.16) * 100) + '%';
+      const mlpEl = document.getElementById('mp-w-mlp');
+      if (mlpEl) mlpEl.textContent = Math.round((p.dynamic_weights?.mlp || 0.18) * 100) + '%';
 
       const subTbody = document.getElementById('mp-submodels-tbody');
       subTbody.innerHTML = (p.sub_models || []).map(m => `
@@ -880,7 +895,7 @@
     async function triggerManualRetrain() {
       const btn = document.getElementById('retrain-btn');
       const alertBox = document.getElementById('retrain-alert');
-      btn.textContent = '⏳ Retraining on 35-Day Memory...';
+      btn.textContent = '⏳ Retraining on 90-Day Memory...';
       btn.disabled = true;
       try {
         const resp = await fetch(API_BASE + '/api/retrain', { method: 'POST' });

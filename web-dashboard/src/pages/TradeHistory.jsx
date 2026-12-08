@@ -25,7 +25,7 @@ export default function TradeHistory() {
         duration: 60,
         result: i % 3 === 0 ? 'LOSS' : 'WIN',
         pnl: i % 3 === 0 ? -10 : 8.5,
-        mode: i % 4 === 0 ? 'PREDICTION' : 'MANUAL'
+        mode: 'PREDICTION'
       }))
       setTrades(mock)
     }
@@ -124,7 +124,7 @@ export default function TradeHistory() {
                 </td>
                 <td className="px-4 py-3">
                   <span className={`px-2 py-0.5 rounded-full text-xs ${
-                    t.mode === 'AUTO' ? 'bg-blue-500/20 text-blue-400' : 'bg-gray-500/20 text-gray-400'
+                    t.mode === 'PREDICTION' ? 'bg-blue-500/20 text-blue-400' : 'bg-gray-500/20 text-gray-400'
                   }`}>{t.mode}</span>
                 </td>
               </tr>
