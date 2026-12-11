@@ -44,3 +44,8 @@ class Settings(BaseSettings):
     MIN_ACCURACY_THRESHOLD: float = 0.52
 
 settings = Settings()
+
+# Some terminals set the environment variable PORT=0. With port 0 the server
+# picks a random port, so the extension can never find the API. Use 8000 then.
+if not (1 <= settings.PORT <= 65535):
+    settings.PORT = 8000

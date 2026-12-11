@@ -80,6 +80,8 @@ def free_ports(*ports):
     current_pid = os.getpid()
     killed = False
     for port in ports:
+        if not (1 <= int(port) <= 65535):
+            continue
         try:
             output = subprocess.check_output(f'netstat -ano | findstr :{port}', shell=True).decode()
             for line in output.splitlines():
