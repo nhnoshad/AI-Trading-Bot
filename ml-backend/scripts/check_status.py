@@ -1,6 +1,6 @@
 """Full system status check script"""
 import os, sys, json, sqlite3
-sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..')))
+sys.path.insert(0, os.path.join(os.path.dirname(__file__), '..', 'app'))
 
 DB_PATH = os.path.join(os.path.dirname(__file__), '..', 'trading_bot.db')
 MODELS_DIR = os.path.join(os.path.dirname(__file__), '..', 'models')
@@ -69,10 +69,9 @@ weights_path = os.path.join(MODELS_DIR, 'dynamic_weights.json')
 try:
     with open(weights_path) as f:
         weights = json.load(f)
-    model_keys = ('xgb', 'lgbm', 'cb', 'rf', 'mlp')
-    total_w = sum(weights.get(k, 0.0) for k in model_keys)
+    total_w = sum(weights.values())
     print(f"  Weights: {weights}")
-    print(f"  Total weight sum (5 models): {round(total_w, 4)}")
+    print(f"  Total weight sum: {round(total_w, 4)}")
     if abs(total_w - 1.0) < 0.05:
         ok_items.append("✅ Weights sum ≈ 1.0")
     else:
@@ -115,7 +114,7 @@ except Exception as e:
 # --- 6. INDICATORS IMPORT ---
 print("\n📐 INDICATORS")
 try:
-    from app.services.indicators import FEATURE_COLUMNS, calculate_indicators
+    from services.indicators import FEATURE_COLUMNS, calculate_indicators
     import numpy as np
     candles = []
     price = 1.0850
@@ -143,7 +142,7 @@ except Exception as e:
 # --- 7. PREDICTOR ---
 print("\n🔮 PREDICTOR")
 try:
-    from app.services.predictor import TradingPredictor, get_predictor
+    from services.predictor import TradingPredictor, get_predictor
     pred = get_predictor()
     print(f"  Predictor instance: {type(pred).__name__}")
     ok_items.append("✅ Predictor: loaded OK")
@@ -153,9 +152,9 @@ except Exception as e:
 # --- 8. ADAPTIVE LEARNER ---
 print("\n🧠 ADAPTIVE LEARNER")
 try:
-    from app.services.adaptive_learner import AdaptiveLearner, get_adaptive_learner, MEMORY_CSV_PATH
+    from services.adaptive_learner import AdaptiveLearner, get_adaptive_learner
     learner = get_adaptive_learner()
-    sample_count = sum(1 for _ in open(MEMORY_CSV_PATH)) - 1 if os.path.exists(MEMORY_CSV_PATH) else 0
+    sample_count = len(learner.memory_df) if hasattr(learner, 'memory_df') and learner.memory_df is not None else 'N/A'
     print(f"  Learner instance: {type(learner).__name__}")
     print(f"  Memory samples: {sample_count}")
     print(f"  Pair cooldowns: {list(learner.pair_cooldown_until.keys()) if hasattr(learner, 'pair_cooldown_until') else 'N/A'}")
@@ -166,9 +165,9 @@ except Exception as e:
 # --- 9. ROUTES KEY CHECK ---
 print("\n🌐 ROUTES IMPORT")
 try:
-    from app.api.routes import router
+    from api.routes import router
     routes_list = [r.path for r in router.routes]
-    key_routes = ['/predict', '/log-trade', '/record-candle-outcome', '/stats', '/trades', '/model-performance']
+    key_routes = ['/predict', '/log-trade', '/record-outcome', '/stats', '/trades', '/model-performance']
     missing_routes = [r for r in key_routes if not any(r in rr for rr in routes_list)]
     print(f"  Routes found: {len(routes_list)}")
     print(f"  Missing routes: {missing_routes}")

@@ -49,23 +49,52 @@ def _start_port_3000_dashboard():
 
 import time
 import subprocess
+import urllib.request
+
+
+def api_is_running(port: int) -> bool:
+    """True if this same API already answers on the port."""
+    try:
+        with urllib.request.urlopen(f'http://127.0.0.1:{port}/api/health', timeout=2) as resp:
+            return resp.status == 200
+    except Exception:
+        return False
+
+
+def is_python_process(pid: int) -> bool:
+    """True if the process is python. We never kill other programs."""
+    try:
+        out = subprocess.check_output(
+            f'tasklist /FI "PID eq {pid}" /NH /FO CSV', shell=True
+        ).decode(errors='ignore').lower()
+        return 'python' in out
+    except Exception:
+        return False
 
 
 def free_ports(*ports):
-    """Automatically terminates any existing zombie or orphan process holding ports 8000 or 3000."""
+    """
+    Stops an old copy of THIS bot (python only) that still holds a port.
+    Other programs on the port are left alone.
+    """
     current_pid = os.getpid()
     killed = False
     for port in ports:
         try:
             output = subprocess.check_output(f'netstat -ano | findstr :{port}', shell=True).decode()
             for line in output.splitlines():
-                if 'LISTENING' in line:
-                    parts = line.strip().split()
-                    pid = int(parts[-1])
-                    if pid != current_pid and pid > 0:
-                        print(f'[*] Freeing occupied port {port} (PID {pid})...')
-                        subprocess.run(f'taskkill /F /PID {pid}', shell=True, capture_output=True)
-                        killed = True
+                if 'LISTENING' not in line:
+                    continue
+                parts = line.strip().split()
+                pid = int(parts[-1])
+                if pid == current_pid or pid <= 0:
+                    continue
+                if not is_python_process(pid):
+                    print(f'[!] Port {port} is used by PID {pid} (not python). Leaving it alone.')
+                    continue
+                print(f'[*] Stopping the old bot on port {port} (PID {pid})...')
+                subprocess.run(f'taskkill /F /PID {pid}', shell=True, capture_output=True)
+                killed = True
         except Exception:
             pass
     if killed:
@@ -73,7 +102,13 @@ def free_ports(*ports):
 
 
 if __name__ == '__main__':
-    free_ports(8000, 3000)
+    if api_is_running(settings.PORT):
+        print(f'[*] The bot is already running at http://localhost:{settings.PORT}')
+        print(f'[*] Dashboard: http://localhost:{settings.PORT}/dashboard')
+        print('[*] Stop it first if you want to start a new copy.')
+        sys.exit(0)
+
+    free_ports(settings.PORT, 3000)
 
     uvicorn.run(
         'app.main:app',

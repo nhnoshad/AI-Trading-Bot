@@ -66,7 +66,7 @@ async def lifespan(app: FastAPI):
 
 app = FastAPI(
     title='AI Trading Signal Bot API',
-    description='ML-powered trading signal generator for binary options with 90-day continuous learning',
+    description='ML-powered trading signal generator for binary options with 35-day continuous learning',
     version='1.0.2',
     docs_url='/docs',
     redoc_url='/redoc',
@@ -96,5 +96,5 @@ async def root():
         'dashboard_url': 'http://localhost:3000',
         'builtin_dashboard': 'http://localhost:8000/dashboard',
         'docs': 'http://localhost:8000/docs',
-        'version': '1.0.2'
+        'version': '1.0.1'
     }

@@ -272,17 +272,9 @@ def run_audit():
     # 8. AUDIT: Online Adaptive Learner & Dynamic Weight Updates
     # -------------------------------------------------------------
     print("\n[Step 8] Auditing Adaptive Learner & Weight Evolution...")
-    import copy
-    from app.core.database import SessionLocal, LearningSample
-    from app.services.adaptive_learner import MEMORY_CSV_PATH
-
+    from app.core.database import SessionLocal
     learner = get_adaptive_learner()
-    weights_before = copy.deepcopy(learner.weights)
-    pair_acc_before = copy.deepcopy(learner.pair_accuracy)
-    recent_before = copy.deepcopy(learner.pair_recent_outcomes)
-    cooldown_before = copy.deepcopy(learner.pair_cooldown_until)
-    outcomes_before = learner.outcomes_since_last_retrain
-    csv_before = open(MEMORY_CSV_PATH, 'r', encoding='utf-8').readlines() if os.path.exists(MEMORY_CSV_PATH) else None
+    weights_before = dict(learner.weights)
     print(f"  Ensemble Weights before update: {weights_before}")
 
     db = SessionLocal()
@@ -299,32 +291,19 @@ def run_audit():
             timeframe="1m",
             source="audit_test"
         )
-        weights_after = learner.weights
-        print(f"  Outcome recorded: {update_res.get('learned')}")
-        print(f"  Ensemble Weights after update: {weights_after}")
-
-        w_sum = sum([weights_after['xgb'], weights_after['lgbm'], weights_after['cb'], weights_after['rf'], weights_after.get('mlp', 0.0)])
-        if 0.99 <= w_sum <= 1.01:
-            print(f"  [PASS] Dynamic weights normalize to 1.0 (Sum={w_sum:.4f}).")
-        else:
-            print(f"  [FAIL] Dynamic weights do not normalize: {w_sum}")
-            all_passed = False
     finally:
-        # Roll back audit_test mutations so production DB/CSV/weights stay spotless
-        db.query(LearningSample).filter(LearningSample.source == "audit_test").delete()
-        db.commit()
         db.close()
 
-        learner.weights = weights_before
-        learner._save_weights()
-        learner.pair_accuracy = pair_acc_before
-        learner.pair_recent_outcomes = recent_before
-        learner.pair_cooldown_until = cooldown_before
-        learner.outcomes_since_last_retrain = outcomes_before
-        learner._save_pair_stats()
-        if csv_before is not None:
-            with open(MEMORY_CSV_PATH, 'w', encoding='utf-8') as f:
-                f.writelines(csv_before)
+    weights_after = learner.weights
+    print(f"  Outcome recorded: {update_res.get('learned')}")
+    print(f"  Ensemble Weights after update: {weights_after}")
+
+    w_sum = sum([weights_after['xgb'], weights_after['lgbm'], weights_after['cb'], weights_after['rf'], weights_after.get('mlp', 0.0)])
+    if 0.99 <= w_sum <= 1.01:
+        print(f"  [PASS] Dynamic weights normalize to 1.0 (Sum={w_sum:.4f}).")
+    else:
+        print(f"  [FAIL] Dynamic weights do not normalize: {w_sum}")
+        all_passed = False
 
     # -------------------------------------------------------------
     # SUMMARY

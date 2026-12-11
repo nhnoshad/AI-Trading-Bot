@@ -11,9 +11,9 @@ Chrome Extension (Quotex Overlay)
         │  HTTP POST (candle data)
         ▼
 FastAPI ML Backend (Python)
- ├── Technical Indicator Calculator (28 features)
- ├── XGBoost + LightGBM + Random Forest Ensemble
- └── PostgreSQL + Redis
+ ├── Technical Indicator Calculator (38 features)
+ ├── XGBoost + LightGBM + CatBoost + Random Forest + MLP Ensemble
+ └── SQLite (default) + optional PostgreSQL + Redis
         │
         ▼
 React Web Dashboard (monitoring + settings)
@@ -111,18 +111,22 @@ python run.py
 5. Click **▶ START BOT**
 6. The signal overlay appears on the Quotex page
 
-### Step 4: Web Dashboard Setup
+### Step 4: Web Dashboard
+
+A ready dashboard is included. The Python server serves it. You do not need Node.js:
+
+- http://localhost:3000
+- http://localhost:8000/dashboard
+
+If you want the React version instead, install Node.js, then:
 
 ```bash
 cd web-dashboard
-
-# Install dependencies
 npm install
-
-# Start dev server
 npm run dev
-# Dashboard at http://localhost:3000
 ```
+
+Note: the React version needs Node.js. It is not installed on this machine.
 
 ---
 
@@ -144,16 +148,23 @@ npm run dev
 
 ## 🧠 ML Models Used
 
-| Model | Weight | Expected Accuracy |
-|-------|--------|-------------------|
-| XGBoost | 40% | 55-62% |
-| LightGBM | 35% | 54-61% |
-| Random Forest | 25% | 53-58% |
-| **Ensemble** | - | **56-63%** |
+Weights start as below and change after every outcome (adaptive learning).
+A model that gives the same value for every candle is detected and kept out of the vote.
+
+| Model | Start weight |
+|-------|--------------|
+| XGBoost | 24% |
+| LightGBM | 20% |
+| CatBoost | 22% |
+| Random Forest | 16% |
+| Deep MLP (128-64-32) | 18% |
+| Stacking meta-model (LogisticRegression) | 60% of the final vote |
+
+Expected accuracy is near 52-56%. That is close to chance for binary options.
 
 ---
 
-## 📊 Technical Indicators (28 Features)
+## 📊 Technical Indicators (38 Features)
 
 **Momentum:** RSI-14, RSI-7, Stochastic %K/%D, Williams %R, CCI  
 **Trend:** EMA-9, EMA-21, SMA-50, MACD Line/Signal/Histogram, EMA Cross, ADX  

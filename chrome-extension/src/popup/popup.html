@@ -24,22 +24,6 @@
       <div id="signalPredAction" style="font-size:11px; font-weight:700; color:#fff; margin-top:2px;">Next candle direction</div>
       <div id="signalExpiry" style="display:inline-block; margin-top:4px; padding:2px 7px; background:rgba(0,212,255,0.12); border:1px solid rgba(0,212,255,0.3); border-radius:4px; font-size:10px; font-weight:800; color:#00d4ff;">⏱️ Duration: 1m (60s)</div>
       <div class="signal-pair" id="signalPair" style="margin-top:6px; font-size:11px; font-weight:700; color:#00ff88;">Detecting pair from page...</div>
-      <div class="confidence-section">
-        <span class="conf-label">Confidence</span>
-        <div class="confidence-bar"><div class="confidence-fill" id="confidenceFill" style="width:0%"></div></div>
-        <span class="conf-value" id="confidenceValue">0.0%</span>
-      </div>
-      <div class="indicator-pills" id="indicatorPills"></div>
-      <div id="signalCandleState" style="margin-top:6px; font-size:10px; font-weight:700; color:#e0e0e0;">⏳ Monitoring live chart...</div>
-      <div id="signalCandlePos" style="margin-top:2px; font-size:10px; color:#aaa;">Calculating bar countdown...</div>
-      <div style="margin-top:6px; padding:5px 7px; border-radius:6px; background:rgba(12,12,28,0.85); border:1px solid rgba(255,193,7,0.25); text-align:left;">
-        <div style="display:flex; justify-content:space-between; align-items:center;">
-          <span id="patternName" style="font-size:10px; font-weight:800; color:#fff;">Normal Price Action</span>
-          <span id="patternBadge" style="font-size:9px; font-weight:800; padding:1px 5px; border-radius:4px; background:rgba(255,255,255,0.08); color:#ccc;">⚪ NEUTRAL</span>
-        </div>
-        <div id="patternDesc" style="font-size:9px; color:#aaa; margin-top:2px;">Consensus driven by technical indicators & ML ensemble.</div>
-      </div>
-      <div id="signalReasons" style="margin-top:5px; font-size:9.5px; color:#a0aec0; text-align:left; line-height:1.35;"></div>
     </div>
 
     <!-- Candle Timeframe Selector (Synchronized with Quotex Chart) -->
@@ -56,7 +40,6 @@
         <button type="button" class="tf-btn active" data-tf="1m">1m</button>
         <button type="button" class="tf-btn" data-tf="2m">2m</button>
         <button type="button" class="tf-btn" data-tf="5m">5m</button>
-        <button type="button" class="tf-btn" data-tf="15m">15m</button>
       </div>
     </div>
 

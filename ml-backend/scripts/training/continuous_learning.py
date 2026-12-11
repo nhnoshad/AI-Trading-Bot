@@ -19,7 +19,7 @@ import joblib
 import logging
 import numpy as np
 import pandas as pd
-from datetime import datetime, timedelta, timezone
+from datetime import datetime, timedelta
 from sklearn.metrics import accuracy_score
 from sklearn.preprocessing import StandardScaler
 
@@ -114,24 +114,20 @@ def merge_with_live_history(fresh_df: pd.DataFrame) -> pd.DataFrame:
 def engineer_features(df: pd.DataFrame):
     logger.info('Engineering features...')
     try:
-        if 'label' not in df.columns:
-            df = df.copy()
-            df['label'] = (df['close'].shift(-1) > df['close']).astype(int)
         df_features = calculate_indicators(df.to_dict('records'))
     except Exception as e:
         logger.error(f'Feature engineering failed: {e}')
         return None, None, None
 
-    # Align labels using original row indices preserved by calculate_indicators or tail match
-    if len(df_features) == len(df):
-        df_features['label'] = df['label'].values
-    else:
-        df_features['label'] = df['label'].reindex(df_features.index).values
-    available = [f for f in FEATURE_COLUMNS if f in df_features.columns]
-    df_features.dropna(subset=available + ['label'], inplace=True)
+    if 'label' not in df.columns:
+        df['label'] = (df['close'].shift(-1) > df['close']).astype(int)
 
+    df_features['label'] = df['label'].values[:len(df_features)]
+    df_features.dropna(inplace=True)
+
+    available = [f for f in FEATURE_COLUMNS if f in df_features.columns]
     X = df_features[available].values
-    y = df_features['label'].astype(int).values
+    y = df_features['label'].values
     return X, y, available
 
 
@@ -167,7 +163,7 @@ def retrain_and_deploy(X, y) -> dict:
     X_test_s = scaler.transform(X_test)
 
     logger.info('Training new models...')
-    new_ensemble, xgb, lgbm, cb, rf, mlp, meta_model = train_models(X_train_s, y_train)
+    new_ensemble, *other_models = train_models(X_train_s, y_train)
     new_acc = accuracy_score(y_test, new_ensemble.predict(X_test_s))
     logger.info(f'New ensemble accuracy: {new_acc:.4f}')
 
@@ -178,20 +174,13 @@ def retrain_and_deploy(X, y) -> dict:
         'new_accuracy': new_acc,
         'old_accuracy': old_acc,
         'deployed': False,
-        'timestamp': datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+        'timestamp': datetime.utcnow().isoformat()
     }
 
     min_thresh = settings.MIN_ACCURACY_THRESHOLD
     if new_acc >= old_acc and new_acc >= min_thresh:
-        # Deploy ensemble, sub-models, meta-learner and matching scaler atomically
+        # Deploy new model
         joblib.dump(new_ensemble, os.path.join(MODELS_DIR, 'ensemble_model.pkl'))
-        joblib.dump(xgb, os.path.join(MODELS_DIR, 'xgb_model.pkl'))
-        joblib.dump(lgbm, os.path.join(MODELS_DIR, 'lgbm_model.pkl'))
-        if cb is not None:
-            joblib.dump(cb, os.path.join(MODELS_DIR, 'cb_model.pkl'))
-        joblib.dump(rf, os.path.join(MODELS_DIR, 'rf_model.pkl'))
-        joblib.dump(mlp, os.path.join(MODELS_DIR, 'mlp_model.pkl'))
-        joblib.dump(meta_model, os.path.join(MODELS_DIR, 'meta_model.pkl'))
         joblib.dump(scaler, os.path.join(MODELS_DIR, 'scaler.pkl'))
 
         # Bump version
@@ -201,7 +190,7 @@ def retrain_and_deploy(X, y) -> dict:
 
         new_meta = {
             'version': new_version,
-            'trained_at': datetime.now(timezone.utc).replace(tzinfo=None).isoformat(),
+            'trained_at': datetime.utcnow().isoformat(),
             'accuracy': new_acc,
             'n_samples': len(X),
             'retrain_reason': 'continuous_learning',

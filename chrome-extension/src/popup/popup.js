@@ -1,15 +1,10 @@
 // AI Trading Bot - Popup Controller (Auto-Scans https://market-qx.info/en/demo-trade on Open)
 
-let currentMode = 'PREDICTION';
+let currentMode = 'MANUAL';
 let botRunning = false;
 let stats = { trades: 0, wins: 0, losses: 0, pnl: 0, streak: 0, streakDir: 'W' };
 let currentCandleState = null;
 let currentTimeframe = '1m';
-let storedSettings = {
-  tradeDuration: 60,
-  minConfidence: 68,
-  serverUrl: 'http://localhost:8000'
-};
 
 function getTfSeconds(tf) {
   const t = (tf || '1m').toLowerCase();
@@ -20,9 +15,6 @@ function getTfSeconds(tf) {
   if (t === '1m') return 60;
   if (t === '2m') return 120;
   if (t === '5m') return 300;
-  if (t === '15m') return 900;
-  if (t === '30m') return 1800;
-  if (t === '1h') return 3600;
   return 60;
 }
 
@@ -119,7 +111,7 @@ document.addEventListener('DOMContentLoaded', async () => {
     const labelEl = document.getElementById('signalLabel');
     const expEl = document.getElementById('signalExpiry');
     const cPosEl = document.getElementById('signalCandlePos');
-    const tfLabel = (currentTimeframe || '1m').toUpperCase();
+    const predActionEl = document.getElementById('signalPredAction');
 
     // Minute turnover detection: refresh prediction state if candle completed
     if (currentCandleState && currentCandleState.currentMinuteStr && currentCandleState.currentMinuteStr !== currentMinStr) {
@@ -129,25 +121,25 @@ document.addEventListener('DOMContentLoaded', async () => {
     }
 
     if (currentCandleState && currentCandleState.isCandleActive && currentCandleState.activeCandleMinute) {
-      // ── ACTIVE LOCKED CANDLE IN PROGRESS ──
+      // ── ACTIVE LOCKED CANDLE IN PROGRESS (e.g. 11:28:00 - 11:28:59) ──
       if (labelEl) {
         labelEl.innerHTML = `⏱️ ACTIVE CANDLE: <b>${currentCandleState.activeCandleMinute}</b> (LOCKED)`;
         labelEl.style.color = '#00ff88';
       }
       if (expEl) {
-        expEl.innerHTML = `⏱️ Duration: ${tfLabel} (<b>${clockStr}</b> left • Candle ${currentCandleState.activeCandleMinute} Active)`;
+        expEl.innerHTML = `⏱️ Duration: 1m (<b>${clockStr}</b> left • Candle ${currentCandleState.activeCandleMinute} Active)`;
         expEl.style.background = 'rgba(0, 255, 136, 0.16)';
         expEl.style.borderColor = 'rgba(0, 255, 136, 0.45)';
         expEl.style.color = '#00ff88';
       }
     } else {
-      // ── PREDICTION FOR NEXT CANDLE ──
+      // ── PREDICTION FOR NEXT CANDLE (e.g. at 11:27 before 11:28 starts) ──
       if (labelEl) {
         labelEl.innerHTML = `NEXT CANDLE PREDICTION: <b>${nextMinStr}</b>`;
         labelEl.style.color = '#00d4ff';
       }
       if (expEl) {
-        expEl.innerHTML = `⏱️ Duration: ${tfLabel} (${tfSec}s) • Starts in <b>${clockStr}</b> at ${nextMinStr}`;
+        expEl.innerHTML = `⏱️ Duration: 1m (Starts in <b>${clockStr}</b> at ${nextMinStr}:00)`;
         expEl.style.background = 'rgba(0, 212, 255, 0.12)';
         expEl.style.borderColor = 'rgba(0, 212, 255, 0.3)';
         expEl.style.color = '#00d4ff';
@@ -156,7 +148,7 @@ document.addEventListener('DOMContentLoaded', async () => {
 
     if (cPosEl) {
       if (secondsLeft <= 5) {
-        cPosEl.innerHTML = `<span style="color:#ff1744; font-weight:700;">🚨 Closing in <b>${clockStr}</b> • Next starts at ${nextMinStr}</span>`;
+        cPosEl.innerHTML = `<span style="color:#ff1744; font-weight:700;">🚨 Present candle closing in <b>${clockStr}</b>! Next starts at ${nextMinStr}:00</span>`;
       } else {
         cPosEl.innerHTML = `<span>⏳ Present candle: <b>${clockStr}</b> remaining until ${nextMinStr}</span>`;
       }
@@ -181,11 +173,18 @@ function setupEventListeners() {
       if (!tf) return;
       updateActiveTfUI(tf);
       const sec = getTfSeconds(tf);
-      storedSettings.tradeDuration = sec;
       safeStorageSet({ currentTimeframe: tf, tradeDuration: sec });
       sendMessageToContent({ type: 'SET_TIMEFRAME', timeframe: tf, tradeDuration: sec });
       syncWithActiveTab(true);
     });
+  });
+
+  document.getElementById('tradeDuration')?.addEventListener('change', saveSettings);
+  document.getElementById('serverUrl')?.addEventListener('change', saveSettings);
+  document.getElementById('minConfidence')?.addEventListener('input', (e) => {
+    const valEl = document.getElementById('minConfidenceVal');
+    if (valEl) valEl.textContent = e.target.value + '%';
+    saveSettings();
   });
 }
 
@@ -433,23 +432,26 @@ function generatePairSpecificCandles(pair, count = 120, livePrice = null) {
 }
 
 // ── Settings & Stats ────────────────────────────────────────────────────────
-function loadSettings() {
-  return new Promise((resolve) => {
-    if (!isContextValid()) { resolve(storedSettings); return; }
-    safeStorageGet([
-      'tradeDuration', 'minConfidence', 'serverUrl', 'botRunning', 'lastSignal', 'currentTimeframe'
-    ], (data) => {
-      if (data.currentTimeframe) updateActiveTfUI(data.currentTimeframe);
-      storedSettings = {
-        tradeDuration: data.tradeDuration || getTfSeconds(data.currentTimeframe || currentTimeframe) || 60,
-        minConfidence: data.minConfidence || 68,
-        serverUrl: data.serverUrl || 'http://localhost:8000'
-      };
-      botRunning = data.botRunning !== undefined ? Boolean(data.botRunning) : false;
-      updateBotStatusUI();
-      if (data.lastSignal) renderSignal(data.lastSignal);
-      resolve(storedSettings);
-    });
+async function loadSettings() {
+  safeStorageGet([
+    'tradeDuration', 'minConfidence', 'serverUrl', 'botRunning', 'lastSignal', 'currentTimeframe'
+  ], (data) => {
+    if (data.currentTimeframe) updateActiveTfUI(data.currentTimeframe);
+    const tradeDurationEl = document.getElementById('tradeDuration');
+    if (tradeDurationEl && data.tradeDuration) tradeDurationEl.value = data.tradeDuration;
+
+    const minConfidenceEl = document.getElementById('minConfidence');
+    if (minConfidenceEl && data.minConfidence) minConfidenceEl.value = data.minConfidence;
+
+    const minConfidenceValEl = document.getElementById('minConfidenceVal');
+    if (minConfidenceValEl && data.minConfidence) minConfidenceValEl.textContent = data.minConfidence + '%';
+
+    const serverUrlEl = document.getElementById('serverUrl');
+    if (serverUrlEl && data.serverUrl) serverUrlEl.value = data.serverUrl;
+
+    botRunning = data.botRunning !== undefined ? Boolean(data.botRunning) : false;
+    updateBotStatusUI();
+    if (data.lastSignal) renderSignal(data.lastSignal);
   });
 }
 
@@ -461,9 +463,9 @@ async function saveSettings() {
 
 function getSettings() {
   return {
-    tradeDuration: storedSettings.tradeDuration || getTfSeconds(currentTimeframe) || 60,
-    minConfidence: storedSettings.minConfidence || 68,
-    serverUrl: storedSettings.serverUrl || 'http://localhost:8000'
+    tradeDuration: parseInt(document.getElementById('tradeDuration')?.value, 10) || 60,
+    minConfidence: parseInt(document.getElementById('minConfidence')?.value, 10) || 68,
+    serverUrl: document.getElementById('serverUrl')?.value?.trim() || 'http://localhost:8000'
   };
 }
 
@@ -491,6 +493,17 @@ function renderStats() {
   const wrEl = document.getElementById('statWinRate');
   if (wrEl) wrEl.textContent = accuracy + '%';
 
+  const pnlEl = document.getElementById('statPnl');
+  if (pnlEl) {
+    pnlEl.textContent = 'Active';
+    pnlEl.className = 'stat-val green';
+  }
+  const streakEl = document.getElementById('statStreak');
+  if (streakEl) {
+    streakEl.textContent = stats.streak > 0 ? `${stats.streakDir || 'W'}${stats.streak}` : '-';
+    streakEl.className = 'stat-val ' + (stats.streakDir === 'W' ? 'green' : 'red');
+  }
+
   const noteEl = document.getElementById('statLearningNote');
   if (noteEl && stats.lastLearningNote) {
     noteEl.textContent = stats.lastLearningNote;
@@ -510,18 +523,12 @@ function renderCandlePredictionState(state) {
   const predActionEl = document.getElementById('signalPredAction');
   const expiryEl = document.getElementById('signalExpiry');
   const candleStateEl = document.getElementById('signalCandleState');
+  const candleOhlcEl = document.getElementById('signalCandleOhlc');
   const candlePosEl = document.getElementById('signalCandlePos');
   const pairEl = document.getElementById('signalPair');
   const scanBtn = document.getElementById('btnScanNow');
 
   if (!card || !val) return;
-
-  if (state.timeframe && state.timeframe.toLowerCase() !== currentTimeframe) {
-    updateActiveTfUI(state.timeframe);
-  }
-  const activeTfLabel = (state.timeframe || currentTimeframe || '1m').toUpperCase();
-  const activeTfSec = getTfSeconds(state.timeframe || currentTimeframe || '1m');
-  const activeTfMs = activeTfSec * 1000;
 
   if (!state.pair || state.pair === 'No Pair Found' || state.pair === 'No pair detected') {
     card.className = 'signal-card wait';
@@ -540,6 +547,7 @@ function renderCandlePredictionState(state) {
     }
     if (pairEl) pairEl.textContent = 'No active pair detected on Quotex';
     if (candleStateEl) candleStateEl.textContent = '⚪ Waiting for currency pair...';
+    if (candleOhlcEl) candleOhlcEl.textContent = 'O: -- | H: -- | L: -- | C: --';
     if (candlePosEl) candlePosEl.textContent = 'Open Quotex trading chart to start analyzing.';
     if (fill) fill.style.width = '0%';
     if (conf) conf.textContent = '--';
@@ -548,15 +556,15 @@ function renderCandlePredictionState(state) {
   }
 
   const now = Date.now();
-  const currentBucket = Math.floor(now / activeTfMs) * activeTfMs;
-  const msIntoBar = ((now % activeTfMs) + activeTfMs) % activeTfMs;
+  const currentMinuteBucket = Math.floor(now / 60000) * 60000;
   const secondsLeft = Number.isFinite(state.secondsLeftInCandle)
     ? state.secondsLeftInCandle
-    : Math.max(0, Math.floor((activeTfMs - msIntoBar) / 1000));
+    : Math.max(0, 59 - (Math.floor(now / 1000) % 60));
   const mm = String(Math.floor(secondsLeft / 60)).padStart(2, '0');
   const ss = String(secondsLeft % 60).padStart(2, '0');
   const clockStr = state.clockCountdownStr || `${mm}:${ss}`;
-  const nxtMinStr = state.nextCandleMinute || formatMinuteString(currentBucket + activeTfMs);
+  const curMinStr = state.currentMinuteStr || formatMinuteString(currentMinuteBucket);
+  const nxtMinStr = state.nextCandleMinute || formatMinuteString(currentMinuteBucket + 60000);
 
   const sigName = (state.direction || state.signal || 'WAIT').toUpperCase();
   card.className = 'signal-card ' + sigName.toLowerCase();
@@ -588,7 +596,7 @@ function renderCandlePredictionState(state) {
       predActionEl.textContent = `Candle ${state.activeCandleMinute} running ${dirText} • LOCKED (Fixed)`;
     }
     if (expiryEl) {
-      expiryEl.innerHTML = `⏱️ Duration: ${activeTfLabel} (<b>${clockStr}</b> left • Candle ${state.activeCandleMinute} Active)`;
+      expiryEl.innerHTML = `⏱️ Duration: 1m (<b>${clockStr}</b> left • Candle ${state.activeCandleMinute} Active)`;
       expiryEl.style.background = 'rgba(0, 255, 136, 0.16)';
       expiryEl.style.borderColor = 'rgba(0, 255, 136, 0.45)';
       expiryEl.style.color = '#00ff88';
@@ -600,12 +608,12 @@ function renderCandlePredictionState(state) {
       labelEl.style.color = '#00d4ff';
     }
     if (predActionEl) {
-      if (sigName === 'BUY') predActionEl.textContent = `Next ${activeTfLabel} candle (${nxtMinStr}) predicted UP 🟢 (CALL)`;
-      else if (sigName === 'SELL') predActionEl.textContent = `Next ${activeTfLabel} candle (${nxtMinStr}) predicted DOWN 🔴 (PUT)`;
+      if (sigName === 'BUY') predActionEl.textContent = `Next 1m candle (${nxtMinStr}) predicted UP 🟢 (CALL)`;
+      else if (sigName === 'SELL') predActionEl.textContent = `Next 1m candle (${nxtMinStr}) predicted DOWN 🔴 (PUT)`;
       else predActionEl.textContent = `Market consolidates — Wait for breakout ⏳`;
     }
     if (expiryEl) {
-      expiryEl.innerHTML = `⏱️ Duration: ${activeTfLabel} (${activeTfSec}s) • Starts in <b>${clockStr}</b> at ${nxtMinStr}`;
+      expiryEl.innerHTML = `⏱️ Duration: 1m (Starts in <b>${clockStr}</b> at ${nxtMinStr}:00)`;
       expiryEl.style.background = 'rgba(0, 212, 255, 0.12)';
       expiryEl.style.borderColor = 'rgba(0, 212, 255, 0.3)';
       expiryEl.style.color = '#00d4ff';
@@ -615,7 +623,7 @@ function renderCandlePredictionState(state) {
   // Current Candle Position countdown
   if (candlePosEl) {
     if (secondsLeft <= 5) {
-      candlePosEl.innerHTML = `<span style="color:#ff1744; font-weight:700;">🚨 Closing in <b>${clockStr}</b> • Next starts at ${nxtMinStr}</span>`;
+      candlePosEl.innerHTML = `<span style="color:#ff1744; font-weight:700;">🚨 Present candle closing in <b>${clockStr}</b>! Next starts at ${nxtMinStr}:00</span>`;
     } else {
       candlePosEl.innerHTML = `<span>⏳ Present candle: <b>${clockStr}</b> remaining until ${nxtMinStr}</span>`;
     }
@@ -686,23 +694,19 @@ function renderCandlePredictionState(state) {
 function renderSignal(signal) {
   if (!signal) return;
   const now = Date.now();
-  const tf = (signal.timeframe || currentTimeframe || '1m').toLowerCase();
-  const tfSec = getTfSeconds(tf);
-  const tfMs = tfSec * 1000;
-  const currentBucket = Math.floor(now / tfMs) * tfMs;
-  const msIntoBar = ((now % tfMs) + tfMs) % tfMs;
+  const currentMinuteBucket = Math.floor(now / 60000) * 60000;
   const state = {
     isCandleActive: false,
     activeCandleMinute: null,
-    nextCandleMinute: formatMinuteString(currentBucket + tfMs),
-    currentMinuteStr: formatMinuteString(currentBucket),
-    secondsLeftInCandle: Math.max(0, Math.floor((tfMs - msIntoBar) / 1000)),
+    nextCandleMinute: formatMinuteString(currentMinuteBucket + 60000),
+    currentMinuteStr: formatMinuteString(currentMinuteBucket),
+    secondsLeftInCandle: 60 - (Math.floor(now / 1000) % 60),
     direction: signal.signal || signal.direction || 'WAIT',
     signal: signal.signal || signal.direction || 'WAIT',
     confidence: signal.confidence || 0,
     entry_price: signal.entry_price || null,
     pair: signal.pair || 'EURUSD',
-    timeframe: tf,
+    timeframe: signal.timeframe || '1m',
     indicators: signal.indicators || null,
     pattern: signal.pattern || signal.detected_pattern || null,
     detected_pattern: signal.detected_pattern || signal.pattern || null,
@@ -750,7 +754,7 @@ function updateBotStatusUI() {
 }
 
 async function testConnection() {
-  const url = storedSettings.serverUrl || 'http://localhost:8000';
+  const url = document.getElementById('serverUrl')?.value?.trim() || 'http://localhost:8000';
   const connDot = document.getElementById('connDot');
   const connStatus = document.getElementById('connStatus');
   try {
@@ -780,7 +784,7 @@ async function testConnection() {
 }
 
 async function exportSignalsToCSV() {
-  const url = storedSettings.serverUrl || 'http://localhost:8000';
+  const url = document.getElementById('serverUrl')?.value?.trim() || 'http://localhost:8000';
   let signals = [];
   try {
     const resp = await fetch(url + '/api/signals?limit=50');

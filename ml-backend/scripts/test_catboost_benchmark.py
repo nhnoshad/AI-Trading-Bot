@@ -35,7 +35,7 @@ def run_benchmark():
     # 1. Feature verification
     print(f"\n[1] Verifying 28 Features in indicators.py...")
     print(f"Total defined FEATURE_COLUMNS: {len(FEATURE_COLUMNS)}")
-    assert len(FEATURE_COLUMNS) == 28, f"Expected 28 features, got {len(FEATURE_COLUMNS)}"
+    assert len(FEATURE_COLUMNS) == 38, f"Expected 38 features, got {len(FEATURE_COLUMNS)}"
     for idx, f in enumerate(FEATURE_COLUMNS, 1):
         print(f"  {idx:2d}. {f}")
     

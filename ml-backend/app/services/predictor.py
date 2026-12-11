@@ -41,6 +41,7 @@ class TradingPredictor:
         self.mlp_model = None
         self.meta_model = None
         self.scaler = None
+        self.unhealthy_models = set()
         self.model_version = settings.MODEL_VERSION
         self.confidence_threshold = 0.68   # Raised to 0.68 (68%) for Elite Quotex Sniping Filter
         self.last_prediction_time: Optional[str] = None
@@ -85,8 +86,79 @@ class TradingPredictor:
                 with open(meta_path, 'r') as f:
                     meta = json.load(f)
                     self.model_version = meta.get('version', self.model_version)
+            # A model that returns nearly the same value for every candle is
+            # broken. It must not vote, or it pushes every signal one way.
+            self._mark_unhealthy_models()
         except Exception as e:
             logger.error(f'Error loading models: {e}')
+
+    def _probe_data(self, n: int = 300):
+        """Return scaled feature rows and labels from the rolling memory, for a health check."""
+        try:
+            mem_csv = os.path.join(BASE_DIR, 'data', 'rolling_30d_learning_memory.csv')
+            if not os.path.exists(mem_csv) or self.scaler is None:
+                return None, None
+            wanted = set(FEATURE_COLUMNS) | {'label'}
+            df = pd.read_csv(mem_csv, usecols=lambda c: c in wanted).tail(n)
+            if len(df) < 50:
+                return None, None
+            X = np.nan_to_num(df[FEATURE_COLUMNS].fillna(0.0).values, nan=0.0)
+            y = df['label'].astype(int).values if 'label' in df.columns else None
+            return np.nan_to_num(self.scaler.transform(X), nan=0.0), y
+        except Exception:
+            return None, None
+
+    def _mark_unhealthy_models(self):
+        """
+        Flags sub-models that no longer tell one candle from another.
+
+        A real model gives a spread of probabilities. A broken model (for example
+        after too many single-row online updates) gives the same extreme value
+        for almost every row. Such a model would force BUY or SELL on every
+        signal, so we keep it out of the vote.
+        """
+        self.unhealthy_models = set()
+        Xs, y = self._probe_data()
+        if Xs is None:
+            return
+        candidates = (
+            ('xgb', self.xgb_model), ('lgbm', self.lgbm_model),
+            ('cb', self.cb_model), ('rf', self.rf_model), ('mlp', self.mlp_model),
+        )
+        for key, model in candidates:
+            if model is None:
+                continue
+            try:
+                p = np.asarray(model.predict_proba(Xs))[:, 1]
+            except Exception as e:
+                logger.warning(f'Model {key} failed the health probe ({e}) — skipped')
+                self.unhealthy_models.add(key)
+                continue
+            spread = float(np.std(p))
+            bias = abs(float(np.mean(p)) - 0.5)
+            extreme_share = float(np.mean((p > 0.95) | (p < 0.05)))
+            probe_acc = float(np.mean((p >= 0.5).astype(int) == y)) if y is not None else 0.5
+            unusable = (
+                spread < 0.05            # same answer for every candle
+                or bias > 0.30           # one-way model (always BUY or always SELL)
+                or extreme_share > 0.90  # fully saturated
+                or probe_acc < 0.45      # actively wrong
+            )
+            if unusable:
+                self.unhealthy_models.add(key)
+                logger.warning(
+                    f'Model {key} is not usable (spread {spread:.3f}, bias {bias:.2f}, '
+                    f'extreme share {extreme_share:.2f}, probe acc {probe_acc:.2f}) — '
+                    'kept out of the ensemble'
+                )
+
+    def healthy_models(self) -> Dict[str, Any]:
+        """Return the sub-models that passed the health check."""
+        pool = {
+            'xgb': self.xgb_model, 'lgbm': self.lgbm_model, 'cb': self.cb_model,
+            'rf': self.rf_model, 'mlp': self.mlp_model,
+        }
+        return {k: m for k, m in pool.items() if m is not None and k not in self.unhealthy_models}
 
     def _rule_based_score(self, row: pd.Series) -> tuple:
         """
@@ -295,17 +367,10 @@ class TradingPredictor:
 
         # ── Smart Loss Streak Protection: Per-Pair Cooldown Check ────────────
         # If this pair has 3+ consecutive losses, force WAIT to protect capital
-        duration_map = {
-            '5s': 5, '10s': 10, '15s': 15, '30s': 30,
-            '1m': 60, '2m': 120, '3m': 180, '5m': 300,
-            '10m': 600, '15m': 900, '30m': 1800, '1h': 3600,
-        }
-        tf_dur = duration_map.get(str(timeframe).lower(), 60)
         pair_conf_adj = learner.get_pair_confidence_adjustment(pair)
         if pair_conf_adj <= -0.95:  # Cooldown active
             secs_left = int(max(0, learner.pair_cooldown_until.get(pair, 0) - time.time()))
             analysis_ms = round((time.perf_counter() - t0) * 1000, 2)
-            cd_dur_text = f"{tf_dur // 60} min ({tf_dur}s)" if tf_dur >= 60 else f"{tf_dur}s"
             return {
                 'signal': 'WAIT',
                 'confidence': 54.0,
@@ -321,7 +386,7 @@ class TradingPredictor:
                 'detected_pattern': {'pattern_name': 'Normal Price Action', 'direction': 'NEUTRAL', 'type': 'NONE', 'reliability': 'LOW', 'action_advice': 'Wait'},
                 'quotex_dynamics': {},
                 'candles_analyzed': len(candles),
-                'history_hours': round((len(candles) * tf_dur) / 3600.0, 2),
+                'history_hours': 0,
                 'analysis_ms': analysis_ms,
                 'indicators': {},
                 'features': features_dict,
@@ -332,9 +397,9 @@ class TradingPredictor:
                     f'⏳ Cooldown active — resuming in {secs_left}s',
                     'AI is recalibrating this pair before re-engaging'
                 ],
-                'recommended_duration': tf_dur,
+                'recommended_duration': 60,
                 'current_candle': {'direction': 'NEUTRAL', 'change_pct': 0.0, 'achieved_position': 'Cooldown active'},
-                'next_candle_prediction': {'action': 'WAIT', 'direction': 'WAIT', 'duration_seconds': tf_dur, 'duration_text': cd_dur_text, 'summary': 'Cooldown active'},
+                'next_candle_prediction': {'action': 'WAIT', 'direction': 'WAIT', 'duration_seconds': 60, 'duration_text': '1 min (60s)', 'summary': 'Cooldown active'},
                 'timestamp': datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + 'Z',
                 'model_version': self.model_version
             }
@@ -342,14 +407,18 @@ class TradingPredictor:
         rule_dir, rule_conf = self._rule_based_score(latest_row)
         model_preds = {}
 
-        if self.scaler is not None and (self.model is not None or self.xgb_model is not None):
+        healthy = self.healthy_models()
+        xgb_m, lgbm_m, rf_m = healthy.get('xgb'), healthy.get('lgbm'), healthy.get('rf')
+        cb_m, mlp_m = healthy.get('cb'), healthy.get('mlp')
+
+        if self.scaler is not None and (self.model is not None or xgb_m is not None):
             features = np.nan_to_num(df[FEATURE_COLUMNS].iloc[-1:].values, nan=0.0)
             features_scaled = np.nan_to_num(self.scaler.transform(features), nan=0.0)
 
-            if self.xgb_model is not None and self.lgbm_model is not None and self.rf_model is not None:
-                p_xgb = self.xgb_model.predict_proba(features_scaled)[0]
-                p_lgbm = self.lgbm_model.predict_proba(features_scaled)[0]
-                p_rf = self.rf_model.predict_proba(features_scaled)[0]
+            if xgb_m is not None and lgbm_m is not None and rf_m is not None:
+                p_xgb = xgb_m.predict_proba(features_scaled)[0]
+                p_lgbm = lgbm_m.predict_proba(features_scaled)[0]
+                p_rf = rf_m.predict_proba(features_scaled)[0]
 
                 model_preds = {
                     'xgb': round(float(p_xgb[1]), 4),
@@ -365,25 +434,25 @@ class TradingPredictor:
 
                 components = [(w_xgb, p_xgb), (w_lgbm, p_lgbm), (w_rf, p_rf)]
 
-                if self.cb_model is not None:
-                    p_cb = self.cb_model.predict_proba(features_scaled)[0]
+                if cb_m is not None:
+                    p_cb = cb_m.predict_proba(features_scaled)[0]
                     model_preds['cb'] = round(float(p_cb[1]), 4)
                     components.append((w_cb, p_cb))
 
-                if self.mlp_model is not None:
-                    p_mlp = self.mlp_model.predict_proba(features_scaled)[0]
+                if mlp_m is not None:
+                    p_mlp = mlp_m.predict_proba(features_scaled)[0]
                     model_preds['mlp'] = round(float(p_mlp[1]), 4)
                     components.append((w_mlp, p_mlp))
 
                 tot_w = sum(w for w, _ in components)
                 weighted_proba = sum(w * p for w, p in components) / tot_w
 
-                if self.meta_model is not None and self.cb_model is not None and self.mlp_model is not None:
+                if self.meta_model is not None and cb_m is not None and mlp_m is not None:
                     try:
                         meta_features = np.array([[p_xgb[1], p_lgbm[1], p_cb[1], p_rf[1], p_mlp[1]]])
                         meta_proba = self.meta_model.predict_proba(meta_features)[0]
-                        # 40% Stacking Meta-Learner + 60% Dynamic EMA Weighted Ensemble
-                        ml_proba = 0.40 * meta_proba + 0.60 * weighted_proba
+                        # 60% Stacking Meta-Learner + 40% Dynamic EMA Weighted Ensemble
+                        ml_proba = 0.60 * meta_proba + 0.40 * weighted_proba
                     except Exception:
                         ml_proba = weighted_proba
                 else:
@@ -505,7 +574,7 @@ class TradingPredictor:
             confidence_raw = min(confidence_raw, 0.62)
 
         # ── Quotex Algorithmic Dynamics & Global Quant 4-Method Integration ──
-        quotex_dyn = analyze_quotex_algorithm_dynamics(candles, micro_ticks=micro_ticks, timeframe=timeframe)
+        quotex_dyn = analyze_quotex_algorithm_dynamics(candles, micro_ticks=micro_ticks)
         q_bias = quotex_dyn.get('quotex_bias', 'WAIT')
         q_regime = quotex_dyn.get('regime', 'RANGING')
         q_memory = quotex_dyn.get('market_memory', 'RANDOM_WALK_NOISE')
@@ -515,31 +584,29 @@ class TradingPredictor:
         vsa_bias = vsa_info.get('bias', 'NEUTRAL')
         mtf_info = quotex_dyn.get('mtf', {})
         mtf_trend = mtf_info.get('mtf_trend', 'NEUTRAL')
-        mtf_label = mtf_info.get('higher_tf_label', '5M')
-        tf_label = (timeframe or '1m').upper()
         micro_vel = quotex_dyn.get('micro_velocity', {})
 
         quant_reasons = []
 
         # ── Global Quant 4-Method Rules Engine (Enforced during Live Execution) ──
         if min_confidence_override is None:
-            # Method 1: Strict Multi-Timeframe Macro Trend Lock
+            # Method 1: Strict Multi-Timeframe Macro Trend Lock (5M / 15M Confluence)
             if mtf_trend == 'BULLISH':
                 if prediction == 1:
                     confidence_raw = min(0.98, confidence_raw + 0.045)
-                    quant_reasons.append(f"🎯 Quant Rule 1: {tf_label} Trigger aligned with {mtf_label} Macro Bullish Trend")
+                    quant_reasons.append("🎯 Quant Rule 1: 1M Trigger aligned with 5M Macro Bullish Trend")
                 elif prediction == 0:
                     prediction = -1
                     confidence_raw = max(0.48, confidence_raw - 0.12)
-                    quant_reasons.append(f"⛔ Quant Rule 1 Lock: {mtf_label} Macro Trend is BULLISH — Counter-trend SELL strictly blocked")
+                    quant_reasons.append("⛔ Quant Rule 1 Lock: 5M Macro Trend is BULLISH — Counter-trend SELL strictly blocked")
             elif mtf_trend == 'BEARISH':
                 if prediction == 0:
                     confidence_raw = min(0.98, confidence_raw + 0.045)
-                    quant_reasons.append(f"🎯 Quant Rule 1: {tf_label} Trigger aligned with {mtf_label} Macro Bearish Trend")
+                    quant_reasons.append("🎯 Quant Rule 1: 1M Trigger aligned with 5M Macro Bearish Trend")
                 elif prediction == 1:
                     prediction = -1
                     confidence_raw = max(0.48, confidence_raw - 0.12)
-                    quant_reasons.append(f"⛔ Quant Rule 1 Lock: {mtf_label} Macro Trend is BEARISH — Counter-trend BUY strictly blocked")
+                    quant_reasons.append("⛔ Quant Rule 1 Lock: 5M Macro Trend is BEARISH — Counter-trend BUY strictly blocked")
 
             # Method 2: The 3-to-5 Candle Exhaustion Rule (Anti-Trap)
             consec = int(latest_row.get('consecutive_same_direction', 0))
@@ -689,7 +756,8 @@ class TradingPredictor:
             for qr in quotex_dyn['reasons']:
                 reasons.insert(0, f"Quotex Engine: {qr}")
 
-        recommended_duration = tf_dur
+        duration_map = {'30s': 30, '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600}
+        recommended_duration = duration_map.get(timeframe, 60)
 
         # Current candle achieved position analysis
         candle_open = float(latest_row.get('open', entry_price))
@@ -752,17 +820,16 @@ class TradingPredictor:
             'detected_pattern': detected_pattern,
             'quotex_dynamics': quotex_dyn,
             'candles_analyzed': len(candles),
-            'history_hours': round((len(candles) * recommended_duration) / 3600.0, 2),
+            'history_hours': round((len(candles) * (300 if timeframe == '5m' else 60)) / 3600.0, 1),
             'analysis_ms': analysis_ms,
             'indicators': indicator_signals,
             'features': features_dict,
             'model_votes': model_preds,
             'ensemble_weights': {
-                'xgb': weights.get('xgb', 0.24),
-                'lgbm': weights.get('lgbm', 0.20),
-                'cb': weights.get('cb', 0.22),
-                'rf': weights.get('rf', 0.16),
-                'mlp': weights.get('mlp', 0.18)
+                'xgb': weights.get('xgb', 0.30),
+                'lgbm': weights.get('lgbm', 0.25),
+                'cb': weights.get('cb', 0.25),
+                'rf': weights.get('rf', 0.20)
             },
             'reasons': reasons,
             'recommended_duration': recommended_duration,

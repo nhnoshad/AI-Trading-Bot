@@ -30,23 +30,15 @@ import numpy as np
 import pandas as pd
 
 
-def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]], base_timeframe: str = '1m') -> Dict[str, Any]:
+def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]]) -> Dict[str, Any]:
     """
-    Synthesizes 5x higher-timeframe candles from the input candle sequence and evaluates
-    macro trend, higher-TF EMA cross, and momentum bias.
+    Synthesizes 5-minute candles from 1-minute candle sequence and evaluates
+    macro trend, 5m EMA cross, and 5m momentum bias.
     """
-    tf_label_map = {
-        '5s': '25S', '10s': '50S', '15s': '75S', '30s': '2.5M',
-        '1m': '5M', '2m': '10M', '3m': '15M', '5m': '25M',
-        '10m': '50M', '15m': '75M', '30m': '2.5H', '1h': '5H',
-    }
-    higher_tf_label = tf_label_map.get((base_timeframe or '1m').lower(), '5M')
-
     default_mtf = {
         'mtf_trend': 'NEUTRAL',
         'mtf_strength': 'MODERATE',
         'confluence': 'NEUTRAL',
-        'higher_tf_label': higher_tf_label,
         'ema9_5m': 0.0,
         'ema21_5m': 0.0,
         'rsi_5m': 50.0,
@@ -64,17 +56,15 @@ def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]], base_timeframe:
     if n_5m < 5:
         return default_mtf
 
-    # Align chunks from the newest bar backward so the current live bar is never dropped
-    df_aligned = df_1m.iloc[len(df_1m) - (n_5m * 5):]
     candles_5m = []
     for i in range(n_5m):
-        sub = df_aligned.iloc[i * 5 : (i + 1) * 5]
+        sub = df_1m.iloc[i * 5 : (i + 1) * 5]
         candles_5m.append({
             'open': float(sub['open'].iloc[0]),
             'high': float(sub['high'].max()),
             'low': float(sub['low'].min()),
             'close': float(sub['close'].iloc[-1]),
-            'volume': float(sub['volume'].sum()) if 'volume' in sub.columns else 100.0
+            'volume': float(sub.get('volume', pd.Series([100])).sum()) if 'volume' in sub else 100.0
         })
 
     df_5m = pd.DataFrame(candles_5m)
@@ -82,7 +72,7 @@ def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]], base_timeframe:
     ema9_5m = float(closes_5m.ewm(span=min(len(closes_5m), 9), adjust=False).mean().iloc[-1])
     ema21_5m = float(closes_5m.ewm(span=min(len(closes_5m), 21), adjust=False).mean().iloc[-1])
 
-    # Higher-TF RSI calculation
+    # 5m RSI calculation
     diff_5m = closes_5m.diff()
     g_5m = diff_5m.clip(lower=0).rolling(min(len(closes_5m), 7)).mean().iloc[-1]
     l_5m = (-diff_5m.clip(upper=0)).rolling(min(len(closes_5m), 7)).mean().iloc[-1]
@@ -95,20 +85,19 @@ def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]], base_timeframe:
     if ema9_5m > ema21_5m and cur_close >= ema9_5m:
         mtf_trend = 'BULLISH'
         strength = 'STRONG' if rsi_5m >= 52 else 'MODERATE'
-        reasons.append(f"MTF: {higher_tf_label} Macro Trend is Bullish (EMA9 > EMA21, RSI {rsi_5m:.1f})")
+        reasons.append(f"MTF: 5-Minute Macro Trend is Bullish (EMA9 > EMA21, 5m RSI {rsi_5m:.1f})")
     elif ema9_5m < ema21_5m and cur_close <= ema9_5m:
         mtf_trend = 'BEARISH'
         strength = 'STRONG' if rsi_5m <= 48 else 'MODERATE'
-        reasons.append(f"MTF: {higher_tf_label} Macro Trend is Bearish (EMA9 < EMA21, RSI {rsi_5m:.1f})")
+        reasons.append(f"MTF: 5-Minute Macro Trend is Bearish (EMA9 < EMA21, 5m RSI {rsi_5m:.1f})")
     else:
         mtf_trend = 'RANGING'
         strength = 'WEAK'
-        reasons.append(f"MTF: {higher_tf_label} Macro Trend is Consolidating / Ranging")
+        reasons.append(f"MTF: 5-Minute Macro Trend is Consolidating / Ranging")
 
     return {
         'mtf_trend': str(mtf_trend),
         'mtf_strength': str(strength),
-        'higher_tf_label': higher_tf_label,
         'ema9_5m': round(float(ema9_5m), 5),
         'ema21_5m': round(float(ema21_5m), 5),
         'rsi_5m': round(float(rsi_5m), 1),
@@ -469,11 +458,7 @@ def detect_psychological_levels(price: float, pair: str = 'EURUSD') -> Dict[str,
     }
 
 
-def analyze_quotex_algorithm_dynamics(
-    candles: List[Dict[str, Any]],
-    micro_ticks: Optional[Dict[str, Any]] = None,
-    timeframe: str = '1m',
-) -> Dict[str, Any]:
+def analyze_quotex_algorithm_dynamics(candles: List[Dict[str, Any]], micro_ticks: Optional[Dict[str, Any]] = None) -> Dict[str, Any]:
     """
     Full Reverse-Engineered Quotex Market Engine:
     - 1. Multi-Timeframe Confluence (5M Trend vs 1M Trigger)
@@ -530,10 +515,8 @@ def analyze_quotex_algorithm_dynamics(
     upper_wick = high - max(open_p, close)
     lower_wick = min(open_p, close) - low
 
-    # 1. Multi-Timeframe Higher-TF Macro Trend Analysis
-    mtf_info = analyze_multi_timeframe_5m(candles, base_timeframe=timeframe)
-    higher_tf_label = mtf_info.get('higher_tf_label', '5M')
-    base_tf_label = (timeframe or '1m').upper()
+    # 1. Multi-Timeframe 5M Macro Trend Analysis
+    mtf_info = analyze_multi_timeframe_5m(candles)
 
     # 2. Fractal Hurst Exponent (Market Memory)
     hurst_val, market_memory = calculate_fractal_hurst(df['close'].values)
@@ -634,7 +617,7 @@ def analyze_quotex_algorithm_dynamics(
             else:
                 quotex_bias = 'WAIT'
                 confidence_adj -= 0.05
-                reasons.append(f"MTF Filter: {base_tf_label} Bullish push rejected by {higher_tf_label} Bearish macro trend")
+                reasons.append("MTF Filter: 1m Bullish push rejected by 5m Bearish macro trend")
         elif direction == -1 and ou_z < -0.2 and upper_wick_ratio <= 0.30:
             if mtf_info['mtf_trend'] in ('BEARISH', 'NEUTRAL', 'RANGING'):
                 quotex_bias = 'SELL'
@@ -643,15 +626,12 @@ def analyze_quotex_algorithm_dynamics(
             else:
                 quotex_bias = 'WAIT'
                 confidence_adj -= 0.05
-                reasons.append(f"MTF Filter: {base_tf_label} Bearish drop rejected by {higher_tf_label} Bullish macro trend")
+                reasons.append("MTF Filter: 1m Bearish drop rejected by 5m Bullish macro trend")
 
-    # C) MEAN-REVERTING TRAP REGIME (H < 0.44) or EXHAUSTION ZONE
+    # C) MEAN-REVERTING TRAP REGIME (H < 0.44)
     elif market_memory == 'MEAN_REVERTING_TRAP' or exhaustion_risk:
         regime = 'EXHAUSTION_ZONE' if exhaustion_risk else 'MEAN_REVERTING'
-        if market_memory == 'MEAN_REVERTING_TRAP':
-            reasons.append(f"Quotex Anti-Persistent Cycle (Hurst {hurst_val:.2f} < 0.44) — Market favors bounce/reversals")
-        else:
-            reasons.append(f"Quotex Exhaustion Zone detected (Hurst {hurst_val:.2f}) — overextended streak caution")
+        reasons.append(f"Quotex Anti-Persistent Cycle (Hurst {hurst_val:.2f} < 0.44) — Market favors bounce/reversals")
         if not exhaustion_risk:
             if (ou_z > 1.5 or round_info['bias'] == 'RESISTANCE') and (wick_rejection == 'BEARISH_REJECTION' or vsa_info['bias'] == 'SELL'):
                 quotex_bias = 'SELL'

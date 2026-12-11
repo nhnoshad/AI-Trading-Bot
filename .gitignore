@@ -28,6 +28,13 @@ catboost_info/
 trading_bot.db
 */trading_bot.db
 
+# Files that change every time the bot runs (not source code)
+ml-backend/data/rolling_30d_learning_memory.csv
+ml-backend/models/dynamic_weights.json
+ml-backend/models/pair_accuracy.json
+ml-backend/models/mlp_model.pkl
+ml-backend/debug_*.py
+
 # Environment variables & secrets
 .env
 .env.local

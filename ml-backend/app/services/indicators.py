@@ -11,7 +11,7 @@ except ImportError:
 
 def calculate_indicators(candles: List[Dict[str, Any]]) -> pd.DataFrame:
     """
-    Calculate all 28 technical indicators from OHLCV candle data.
+    Calculate all 38 technical indicators from OHLCV candle data.
     Returns a DataFrame with all features.
     """
     if len(candles) < 50:
