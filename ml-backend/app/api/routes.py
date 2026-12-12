@@ -1,4 +1,5 @@
 from fastapi import APIRouter, Depends, HTTPException, BackgroundTasks, Query
+from sqlalchemy import func
 from sqlalchemy.orm import Session
 from pydantic import BaseModel, Field
 from typing import List, Optional, Dict, Any
@@ -16,6 +17,9 @@ from app.core.config import settings
 from app.services.predictor import get_predictor
 from app.services.adaptive_learner import get_adaptive_learner
 from app.services.indicators import calculate_indicators, FEATURE_COLUMNS, get_indicator_signals
+from app.services.candle_learner import get_candle_learner
+from app.services.decision_explain import explain as explain_decision
+from app.services.self_heal import get_self_healer
 
 logger = logging.getLogger(__name__)
 router = APIRouter()
@@ -158,6 +162,21 @@ async def predict(request: PredictRequest, db: Session = Depends(get_db)):
         db.commit()
         db.refresh(signal_record)
         result['signal_id'] = signal_record.id
+
+        # Structured 'why this candle' block for the UI and the decisions feed
+        result['decision_explain'] = explain_decision(
+            result['signal'], result['confidence'],
+            result.get('dynamic_gate_threshold'), result.get('reasons', [])
+        )
+
+        # Learn from the last fully closed candle (works for WAIT too)
+        try:
+            result['candle_learning'] = get_candle_learner().learn_from_candles(
+                candle_dicts, request.pair, request.timeframe
+            )
+        except Exception as learn_err:
+            logger.warning(f'Candle learning skipped: {learn_err}')
+            result['candle_learning'] = {'learned': False, 'reason': str(learn_err)}
         return result
 
     except ValueError as e:
@@ -643,10 +662,12 @@ async def run_backtest_endpoint(request: BacktestRequest):
 
         step = max(1, len(equity_curve) // 60)
         return {
+            'status': 'ok',
             'strategy': request.strategy,
             'pair': request.pair,
             'timeframe': request.timeframe,
             'period': request.period,
+            'samples_used': len(X),
             'win_rate': win_rate,
             'total_trades': total_trades,
             'wins': wins,
@@ -658,19 +679,121 @@ async def run_backtest_endpoint(request: BacktestRequest):
             'equity_curve': equity_curve[::step]
         }
 
-    # Fallback simulation
+    # No real data: say so. Never return made-up numbers.
     return {
+        'status': 'no_data',
+        'message': (
+            'No backtest data. The learning memory file is missing, empty, or the '
+            'model is not loaded. Let the bot collect candles first, or call '
+            '/api/retrain.'
+        ),
         'strategy': request.strategy,
         'pair': request.pair,
         'timeframe': request.timeframe,
         'period': request.period,
-        'win_rate': 60.4,
-        'total_trades': 142,
-        'wins': 86,
-        'losses': 56,
-        'max_drawdown': 38.5,
-        'sharpe_ratio': 1.48,
-        'profit_factor': 1.92,
-        'total_pnl': 171.0,
-        'equity_curve': [{'trade': i, 'equity': round(i * 1.2, 2)} for i in range(1, 31)]
+        'samples_used': 0,
+        'win_rate': None,
+        'total_trades': 0,
+        'wins': 0,
+        'losses': 0,
+        'max_drawdown': None,
+        'sharpe_ratio': None,
+        'profit_factor': None,
+        'total_pnl': None,
+        'equity_curve': []
     }
+
+
+# ── Per-Candle Decisions (why BUY / SELL / WAIT) ─────────────────────────────
+
+@router.get('/decisions')
+async def get_decisions(
+    limit: int = Query(50, ge=1, le=500),
+    hours: int = Query(24, ge=1, le=168),
+    pair: Optional[str] = None,
+    db: Session = Depends(get_db),
+):
+    """
+    Returns the recent per-candle decisions with a short reason code, plus the
+    counts of BUY, SELL and WAIT and the most common blockers in the window.
+    """
+    cutoff = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(hours=hours)
+
+    count_q = db.query(Signal.signal, func.count(Signal.id)).filter(Signal.timestamp >= cutoff)
+    if pair:
+        count_q = count_q.filter(Signal.pair == pair)
+    counts = {'BUY': 0, 'SELL': 0, 'WAIT': 0}
+    for name, total in count_q.group_by(Signal.signal).all():
+        if name in counts:
+            counts[name] = int(total)
+
+    window_q = db.query(Signal).filter(Signal.timestamp >= cutoff)
+    if pair:
+        window_q = window_q.filter(Signal.pair == pair)
+    window_rows = window_q.order_by(Signal.timestamp.desc()).limit(2000).all()
+
+    blocker_counts: Dict[str, int] = {}
+    for row in window_rows:
+        try:
+            reasons = json.loads(row.reasons_json) if row.reasons_json else []
+        except Exception:
+            reasons = []
+        info = explain_decision(row.signal, row.confidence, None, reasons)
+        code = info['primary_blocker']
+        blocker_counts[code] = blocker_counts.get(code, 0) + 1
+
+    decisions = []
+    for row in window_rows[:limit]:
+        try:
+            reasons = json.loads(row.reasons_json) if row.reasons_json else []
+        except Exception:
+            reasons = []
+        info = explain_decision(row.signal, row.confidence, None, reasons)
+        decisions.append({
+            'id': row.id,
+            'timestamp': (row.timestamp.isoformat() + 'Z') if row.timestamp else None,
+            'pair': row.pair,
+            'timeframe': row.timeframe,
+            'signal': row.signal,
+            'strength': row.strength,
+            'confidence': row.confidence,
+            'verified_outcome': row.verified_outcome,
+            'primary_blocker': info['primary_blocker'],
+            'reason_codes': info['reason_codes'],
+            'top_reasons': info['top_reasons'],
+        })
+
+    blocked_total = sum(v for k, v in blocker_counts.items() if k != 'SIGNAL_OK')
+    return {
+        'window_hours': hours,
+        'pair': pair,
+        'counts': counts,
+        'signals_checked': len(window_rows),
+        'blocked': blocked_total,
+        'blockers': dict(sorted(blocker_counts.items(), key=lambda x: -x[1])),
+        'decisions': decisions,
+    }
+
+
+# ── Learning From Every Candle ───────────────────────────────────────────────
+
+@router.get('/candle-learning/status')
+async def candle_learning_status():
+    """How many closed candles the bot has labelled and learned from."""
+    return get_candle_learner().stats()
+
+
+# ── Self-Heal Watchdog ───────────────────────────────────────────────────────
+
+@router.get('/self-heal/status')
+async def self_heal_status():
+    """Latest self-check, issues found, repair actions and recent log lines."""
+    return get_self_healer().status()
+
+
+@router.post('/self-heal/run')
+async def self_heal_run(background: BackgroundTasks, repair: bool = True):
+    """Run the self-check now. With repair=true it also fixes what it can."""
+    healer = get_self_healer()
+    background.add_task(healer.check, repair)
+    return {'status': 'started', 'repair': repair}

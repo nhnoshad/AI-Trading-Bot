@@ -894,6 +894,13 @@ class AdaptiveLearner:
         # Save models if accuracy >= min threshold or no model exists yet
         deployed = False
         if new_acc >= settings.MIN_ACCURACY_THRESHOLD or not os.path.exists(os.path.join(MODELS_DIR, 'ensemble_model.pkl')):
+            # Keep a copy of the working models so the self-heal watchdog can
+            # roll back if a retrain ever makes the ensemble worse.
+            try:
+                from app.services.self_heal import backup_models
+                backup_models('before_retrain')
+            except Exception as backup_err:
+                logger.warning(f'Model backup before retrain failed: {backup_err}')
             joblib.dump(ensemble, os.path.join(MODELS_DIR, 'ensemble_model.pkl'))
             joblib.dump(xgb, os.path.join(MODELS_DIR, 'xgb_model.pkl'))
             joblib.dump(lgbm, os.path.join(MODELS_DIR, 'lgbm_model.pkl'))

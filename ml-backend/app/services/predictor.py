@@ -18,6 +18,13 @@ import logging
 
 logger = logging.getLogger(__name__)
 
+# ── Guard policy ────────────────────────────────────────────────────────────
+# Only the final-second micro-tick trap may turn a signal into WAIT by itself.
+# Every other guard (entropy, OFI divergence, ADX, model deadlock, choppy
+# regime) only lowers the confidence. This stops four guards from blocking the
+# same candle at the same time.
+SOFT_GUARD_PENALTY = 0.05
+
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
 MODELS_DIR = os.path.join(BASE_DIR, 'models')
 PAIR_DATA_DIR = os.path.join(BASE_DIR, 'data', 'pair_datasets')
@@ -411,6 +418,10 @@ class TradingPredictor:
         xgb_m, lgbm_m, rf_m = healthy.get('xgb'), healthy.get('lgbm'), healthy.get('rf')
         cb_m, mlp_m = healthy.get('cb'), healthy.get('mlp')
 
+        adx_val = float(latest_row.get('adx', 0))
+        adx_choppy = adx_val < 18
+        early_guard_notes: List[str] = []
+
         if self.scaler is not None and (self.model is not None or xgb_m is not None):
             features = np.nan_to_num(df[FEATURE_COLUMNS].iloc[-1:].values, nan=0.0)
             features_scaled = np.nan_to_num(self.scaler.transform(features), nan=0.0)
@@ -483,28 +494,28 @@ class TradingPredictor:
                                (ml_dir == 0 and votes_sell == n_models)
 
                 if is_deadlock:
-                    # Model deadlock: push toward WAIT to avoid coin flips
-                    ml_conf = min(ml_conf, 0.58)
+                    # Soft guard: keep the vote, cut the trust
+                    ml_conf = max(0.50, ml_conf - 0.03)
+                    early_guard_notes.append('⚖️ Model deadlock: sub-models split evenly — confidence reduced, not blocked')
                 elif is_unanimous:
                     # Unanimous consensus across all 5 architectures!
                     ml_conf = min(0.97, ml_conf + 0.04)
                 elif not majority_agrees:
-                    ml_conf = min(ml_conf, 0.61)
+                    ml_conf = max(0.50, ml_conf - 0.03)
+                    early_guard_notes.append('⚖️ No model majority — confidence reduced, not blocked')
                 elif ensemble_std > 0.16:
-                    # Wide dispersion and not unanimous
-                    ml_conf = min(ml_conf, 0.62)
+                    # Wide dispersion and not unanimous: soft penalty
+                    ml_conf = max(0.50, ml_conf - 0.04)
                 elif ensemble_std <= 0.045:
                     ml_conf = min(0.97, ml_conf + 0.03)
 
             # ── ADX-aware trend gate ──────────────────────────────────────────────────
-            adx_val = float(latest_row.get('adx', 0))
-            # Choppy/no-trend market: suppress signals unless ML is very strong
-            adx_choppy = adx_val < 18
             # Strong trend: allow threshold to relax slightly
             adx_trending = adx_val > 28
 
             # ── Combine ML + indicator rule with ADX-adaptive blend ───────────────────
-            chop_gate = adx_choppy if min_confidence_override is None else False
+            # ADX no longer hard-blocks; the soft ADX penalty below handles it
+            chop_gate = False
             req_chop_conf = 0.78 if min_confidence_override is None else min_confidence_override
             req_conflict_conf = 0.74 if min_confidence_override is None else min_confidence_override
 
@@ -550,6 +561,13 @@ class TradingPredictor:
             p_up = confidence_raw if prediction == 1 else (1.0 - confidence_raw)
             model_preds = {'xgb': round(p_up, 4), 'lgbm': round(p_up, 4), 'rf': round(p_up, 4), 'mlp': round(p_up, 4)}
 
+        # ADX soft guard: weak trend lowers confidence, it does not force WAIT
+        if adx_choppy and min_confidence_override is None:
+            confidence_raw = max(0.48, confidence_raw - SOFT_GUARD_PENALTY)
+            early_guard_notes.append(
+                f'⏳ ADX {adx_val:.1f} < 18: weak trend — confidence reduced, not blocked'
+            )
+
         # ── World-Famous Candlestick Pattern Detection ───────────────────────────
         detected_pattern = detect_candlestick_pattern(candles)
         pattern_dir = detected_pattern.get('direction', 'NEUTRAL')
@@ -586,7 +604,7 @@ class TradingPredictor:
         mtf_trend = mtf_info.get('mtf_trend', 'NEUTRAL')
         micro_vel = quotex_dyn.get('micro_velocity', {})
 
-        quant_reasons = []
+        quant_reasons = list(early_guard_notes)
 
         # ── Global Quant 4-Method Rules Engine (Enforced during Live Execution) ──
         if min_confidence_override is None:
@@ -629,9 +647,8 @@ class TradingPredictor:
             adx_val = float(latest_row.get('adx', 20))
             if adx_val < 18:
                 if not (stoch_k_val < 18 or stoch_k_val > 82):
-                    prediction = -1
-                    confidence_raw = 0.52
-                    quant_reasons.append(f"⏳ Quant Rule 3 Filter: Choppy low-volatility chop (ADX {adx_val:.1f} < 18) — Waiting for clean breakout")
+                    confidence_raw = max(0.48, confidence_raw - SOFT_GUARD_PENALTY)
+                    quant_reasons.append(f"⏳ Quant Rule 3 Filter: Choppy low-volatility chop (ADX {adx_val:.1f} < 18) — confidence reduced, not blocked")
             elif adx_val >= 25 and prediction != -1:
                 confidence_raw = min(0.98, confidence_raw + 0.03)
                 quant_reasons.append(f"🚀 Quant Rule 3 Momentum: Strong institutional trend active (ADX {adx_val:.1f} >= 25)")
@@ -650,21 +667,11 @@ class TradingPredictor:
             m_surge = bool(micro_ticks.get('is_surge', False))
             is_trap = micro_vel.get('last_second_trap', False)
 
+            # Hard blocks: only these two can force WAIT
             if is_trap and min_confidence_override is None:
                 prediction = -1
                 confidence_raw = 0.48
                 quant_reasons.append("⚡ Quant Rule 4 Trap: Micro-tick algorithmic trap detected in final seconds")
-            elif m_entropy >= 0.88 and abs(m_ofi) < 0.15 and min_confidence_override is None:
-                prediction = -1
-                confidence_raw = 0.50
-                quant_reasons.append(f"⏳ Quant Rule 4 Entropy Guard: High micro-tick disorder ({m_entropy:.2f}) — Whipsaw trap detected")
-            elif min_confidence_override is None and (
-                (prediction == 1 and m_ofi <= -0.50) or (prediction == 0 and m_ofi >= 0.50)
-            ):
-                prediction = -1
-                confidence_raw = 0.49
-                opp_dir = "Bearish" if m_ofi <= -0.50 else "Bullish"
-                quant_reasons.append(f"⚡ Quant Rule 4 OFI Divergence: Heavy opposing tick order flow ({opp_dir} OFI {m_ofi:+.2f}) — Trade blocked")
             elif abs(m_vel) > 0.40 and min_confidence_override is None:
                 if prediction == 1 and (m_dir == 'DOWN' or m_vel < -0.35):
                     prediction = -1
@@ -686,6 +693,16 @@ class TradingPredictor:
                 confidence_raw = min(0.98, confidence_raw + 0.03)
                 quant_reasons.append(f"✅ Quant Rule 4 Order Flow: Favorable micro tick pressure (OFI {m_ofi:+.2f})")
 
+            # Soft guards: entropy and OFI divergence cut confidence only
+            if min_confidence_override is None:
+                if m_entropy >= 0.88 and abs(m_ofi) < 0.15:
+                    confidence_raw = max(0.48, confidence_raw - 0.06)
+                    quant_reasons.append(f"⏳ Quant Rule 4 Entropy Guard: High micro-tick disorder ({m_entropy:.2f}) — confidence reduced, not blocked")
+                if (prediction == 1 and m_ofi <= -0.50) or (prediction == 0 and m_ofi >= 0.50):
+                    confidence_raw = max(0.48, confidence_raw - 0.07)
+                    opp_dir = "Bearish" if m_ofi <= -0.50 else "Bullish"
+                    quant_reasons.append(f"⚡ Quant Rule 4 OFI Divergence: Heavy opposing tick order flow ({opp_dir} OFI {m_ofi:+.2f}) — confidence reduced, not blocked")
+
         # Quotex Algorithmic Trend, VSA & Fractal Hurst Synergy
         if not q_exhaustion and prediction != -1:
             if (prediction == 1 and q_bias == 'BUY') or (prediction == 0 and q_bias == 'SELL'):
@@ -695,16 +712,18 @@ class TradingPredictor:
             elif (prediction == 1 and q_bias == 'SELL') or (prediction == 0 and q_bias == 'BUY'):
                 confidence_raw = max(0.48, confidence_raw - 0.08)
             elif (q_regime == 'CHOPPY_SIDEWAYS' or (q_memory == 'RANDOM_WALK_NOISE' and confidence_raw < 0.74)) and min_confidence_override is None:
-                confidence_raw = min(confidence_raw, 0.58)
-                prediction = -1
+                # Soft guard: choppy regime cuts confidence, it does not block
+                confidence_raw = max(0.48, confidence_raw - SOFT_GUARD_PENALTY)
+                quant_reasons.append(f'⏳ Choppy regime ({q_regime}) — confidence reduced, not blocked')
 
         # 5. Dynamic Volatility-Adaptive Confidence Gate
         base_threshold = min_confidence_override if min_confidence_override is not None else self.confidence_threshold
         if min_confidence_override is not None:
             adaptive_threshold = min_confidence_override
         elif q_regime == 'CHOPPY_SIDEWAYS' or q_memory == 'RANDOM_WALK_NOISE':
-            # In choppy noise, demand at least 78% certainty
-            adaptive_threshold = max(0.78, base_threshold + 0.08)
+            # Choppy market: demand more certainty, but not 78% (that blocked almost
+            # everything on USD/INR type pairs).
+            adaptive_threshold = max(0.72, base_threshold + 0.04)
         elif (prediction == 1 and mtf_trend == 'BULLISH') or (prediction == 0 and mtf_trend == 'BEARISH'):
             # In confirmed multi-timeframe trend, allow 65%+
             adaptive_threshold = max(0.65, base_threshold - 0.02)

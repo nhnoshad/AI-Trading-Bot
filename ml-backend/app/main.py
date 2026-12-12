@@ -56,6 +56,10 @@ async def lifespan(app: FastAPI):
     init_db()
     from app.services.predictor import get_predictor
     get_predictor()
+    # Self-heal watchdog: checks DB, model files and sub-model health, and
+    # retrains/restores the models by itself when something breaks.
+    from app.services.self_heal import start_watchdog
+    start_watchdog()
     # Start dashboard on port 3000
     t = threading.Thread(target=_start_port_3000_server, daemon=True)
     t.start()

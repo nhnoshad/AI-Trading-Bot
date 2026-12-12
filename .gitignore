@@ -33,6 +33,10 @@ ml-backend/data/rolling_30d_learning_memory.csv
 ml-backend/models/dynamic_weights.json
 ml-backend/models/pair_accuracy.json
 ml-backend/models/mlp_model.pkl
+ml-backend/models/backup/
+ml-backend/data/candle_learning_seen.json
+ml-backend/data/candle_learning_state.json
+ml-backend/data/self_heal_log.jsonl
 ml-backend/debug_*.py
 
 # Environment variables & secrets

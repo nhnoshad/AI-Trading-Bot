@@ -818,6 +818,15 @@
       });
       if (resp.ok) {
         const r = await resp.json();
+        if (r.status === 'no_data') {
+          document.getElementById('bt-res-wr').textContent = 'No data';
+          document.getElementById('bt-res-total').textContent = '0';
+          document.getElementById('bt-res-pnl').textContent = '--';
+          document.getElementById('bt-res-dd').textContent = '--';
+          document.getElementById('bt-res-pf').textContent = '--';
+          document.getElementById('bt-res-sr').textContent = '--';
+          return;
+        }
         const wins = Math.round((r.total_trades || 0) * (r.win_rate || 0) / 100);
         const losses = (r.total_trades || 0) - wins;
         const netWins = wins - losses;

@@ -128,6 +128,22 @@ npm run dev
 
 Note: the React version needs Node.js. It is not installed on this machine.
 
+### Step 5 (optional): camelRun AI agent check
+
+The backend can talk to a durable AI agent on Camelai (camelRun) through the
+Claude Managed Agents-compatible API. The key stays on the server.
+
+1. Create a camelRun tenant key (`cr_live_...`) at https://run.camelai.com
+2. Put it in `ml-backend/.env`:
+   `CAMELRUN_API_KEY=cr_live_...`
+3. Install the new dependency and run the check:
+   `pip install -r requirements.txt`
+   `python scripts/check_camelrun_agents.py`
+
+The check creates a cloud environment, an agent and a session, sends one message,
+then a follow-up in the same session. Both turns must give an `agent.message` and
+`stop_reason: end_turn`.
+
 ---
 
 ## 🔌 API Endpoints
@@ -141,8 +157,45 @@ Note: the React version needs Node.js. It is not installed on this machine.
 | `GET` | `/api/indicators` | List of all indicator names |
 | `POST` | `/api/retrain` | Trigger model retraining |
 | `POST` | `/api/backtest` | Run backtesting simulation |
+| `GET` | `/api/decisions` | Recent per-candle BUY/SELL/WAIT and the reason code for each |
+| `GET` | `/api/candle-learning/status` | How many closed candles the bot learned from |
+| `GET` | `/api/self-heal/status` | Latest self-check, issues and repair actions |
+| `POST` | `/api/self-heal/run` | Run the self-check now (`?repair=true`) |
 
 **Full interactive docs:** http://localhost:8000/docs
+
+---
+
+## ♻️ Learning from every candle
+
+Each `/api/predict` call sends the candle list. For the last closed candle, the
+bot can check the closed candle after it: higher close = UP (1), lower = DOWN (0).
+That gives one real labelled sample per candle on every pair, also for WAIT
+candles and for candles where no trade was taken.
+
+- The sample goes to `data/rolling_30d_learning_memory.csv` with source `candle_self_label`.
+- Duplicate candles are skipped, so the same candle is stored once.
+- After `CANDLE_RETRAIN_EVERY` new candle samples (default 1000), the ensemble
+  retrains in the background. Change it in `.env` if you want.
+- `GET /api/decisions` shows why each candle got BUY, SELL or WAIT, with short
+  codes such as `HIGH_ENTROPY`, `ORDER_FLOW_DIVERGENCE`, `LOW_ADX_CHOP`,
+  `CHOPPY_REGIME`, `COUNTER_TREND`, `LOW_CONFIDENCE`.
+
+## 🩺 Self-repair
+
+The watchdog runs in the API process every 15 minutes:
+
+1. SQLite `PRAGMA quick_check`.
+2. All model files and the scaler load.
+3. Every sub-model still separates candles (same health probe as the predictor).
+4. The rolling learning memory is readable.
+
+When a model file is missing, corrupt or degenerate, it backs up `models/` to
+`models/backup/`, retrains from the rolling memory, reloads the predictor and
+checks again. If the retrain does not help, it restores the backup. Every step
+is written to `data/self_heal_log.jsonl`.
+
+This repairs data and model problems. It cannot rewrite broken Python code.
 
 ---
 
