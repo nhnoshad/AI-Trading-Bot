@@ -39,6 +39,9 @@ class Settings(BaseSettings):
     ALPHA_VANTAGE_API_KEY: str = ''
     DATA_REFRESH_INTERVAL: int = 300
 
+    # Camelai camelRun (Claude Managed Agents). Server-side only, never sent to the browser.
+    CAMELRUN_API_KEY: str = ''
+
     # Retraining
     RETRAIN_INTERVAL_DAYS: int = 7
     MIN_ACCURACY_THRESHOLD: float = 0.52
