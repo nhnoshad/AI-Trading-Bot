@@ -42,7 +42,7 @@ class _Port3000DashboardHandler(SimpleHTTPRequestHandler):
 
 def _start_port_3000_server():
     try:
-        httpd = HTTPServer(('0.0.0.0', 3000), _Port3000DashboardHandler)
+        httpd = HTTPServer(('127.0.0.1', 3000), _Port3000DashboardHandler)
         logger.info('Web Dashboard running at http://localhost:3000')
         httpd.serve_forever()
     except OSError:
@@ -77,9 +77,13 @@ app = FastAPI(
     lifespan=lifespan
 )
 
+# A wildcard origin with credentials is rejected by browsers, and it let any
+# website on the machine call the bot. Allow the local dashboard and the
+# extension origin only.
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=['*'],
+    allow_origins=settings.ALLOWED_ORIGINS,
+    allow_origin_regex=r'chrome-extension://.*',
     allow_credentials=True,
     allow_methods=['*'],
     allow_headers=['*'],
@@ -100,5 +104,5 @@ async def root():
         'dashboard_url': 'http://localhost:3000',
         'builtin_dashboard': 'http://localhost:8000/dashboard',
         'docs': 'http://localhost:8000/docs',
-        'version': '1.0.1'
+        'version': app.version
     }

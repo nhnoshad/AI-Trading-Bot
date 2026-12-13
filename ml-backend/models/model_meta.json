@@ -1,6 +1,6 @@
 {
-  "version": "1.0.7",
-  "trained_at": "2026-12-08T15:30:59.546496Z",
+  "version": "1.0.8",
+  "trained_at": "2026-12-13T19:22:11.418556Z",
   "features": [
     "rsi_14",
     "rsi_7",
@@ -41,120 +41,120 @@
     "candle_cluster_bull",
     "price_velocity"
   ],
-  "n_samples": 12496,
-  "train_size": 9996,
-  "test_size": 2500,
-  "accuracy": 0.52,
-  "precision": 0.5324,
-  "recall": 0.6088,
-  "f1_score": 0.568,
+  "n_samples": 12302,
+  "train_size": 9841,
+  "test_size": 2461,
+  "accuracy": 0.5477,
+  "precision": 0.5611,
+  "recall": 0.6302,
+  "f1_score": 0.5936,
   "confusion_matrix": [
     [
-      511,
-      693
+      535,
+      636
     ],
     [
-      507,
-      789
+      477,
+      813
     ]
   ],
   "sub_models": [
     {
       "model": "XGBoost",
-      "accuracy": "52.2%",
-      "precision": "53.2%",
-      "recall": "64.9%",
-      "f1": "58.4%",
-      "weight": "19%",
+      "accuracy": "53.1%",
+      "precision": "54.2%",
+      "recall": "68.8%",
+      "f1": "60.6%",
+      "weight": "27%",
       "status": "Active"
     },
     {
       "model": "LightGBM",
-      "accuracy": "51.4%",
-      "precision": "52.9%",
-      "recall": "56.8%",
-      "f1": "54.8%",
-      "weight": "19%",
-      "status": "Active"
-    },
-    {
-      "model": "CatBoost",
-      "accuracy": "53.7%",
-      "precision": "54.9%",
-      "recall": "59.3%",
-      "f1": "57.0%",
+      "accuracy": "53.1%",
+      "precision": "54.3%",
+      "recall": "66.6%",
+      "f1": "59.8%",
       "weight": "21%",
       "status": "Active"
     },
     {
+      "model": "CatBoost",
+      "accuracy": "55.1%",
+      "precision": "58.4%",
+      "recall": "50.2%",
+      "f1": "54.0%",
+      "weight": "13%",
+      "status": "Active"
+    },
+    {
       "model": "Random Forest",
-      "accuracy": "53.0%",
-      "precision": "56.3%",
-      "recall": "42.0%",
-      "f1": "48.1%",
-      "weight": "20%",
+      "accuracy": "54.3%",
+      "precision": "57.8%",
+      "recall": "47.1%",
+      "f1": "51.9%",
+      "weight": "25%",
       "status": "Active"
     },
     {
       "model": "Deep MLP Neural Net",
-      "accuracy": "50.5%",
-      "precision": "52.1%",
-      "recall": "57.7%",
-      "f1": "54.7%",
-      "weight": "18%",
+      "accuracy": "52.5%",
+      "precision": "53.9%",
+      "recall": "63.9%",
+      "f1": "58.5%",
+      "weight": "12%",
       "status": "Active"
     }
   ],
   "feature_importance": [
     {
       "feature": "williams_r",
-      "importance": 16.41
-    },
-    {
-      "feature": "stoch_k",
-      "importance": 10.35
-    },
-    {
-      "feature": "rsi_7",
-      "importance": 7.22
-    },
-    {
-      "feature": "candle_cluster_bull",
-      "importance": 5.25
-    },
-    {
-      "feature": "stoch_d",
-      "importance": 4.98
+      "importance": 12.38
     },
     {
       "feature": "volume_sma_ratio",
-      "importance": 4.56
+      "importance": 7.89
     },
     {
-      "feature": "macd_signal",
-      "importance": 3.84
+      "feature": "stoch_k",
+      "importance": 6.71
     },
     {
-      "feature": "bb_position",
-      "importance": 3.61
-    },
-    {
-      "feature": "rsi_14",
-      "importance": 3.3
+      "feature": "rsi_7",
+      "importance": 6.25
     },
     {
       "feature": "price_momentum_10",
-      "importance": 2.83
+      "importance": 5.3
+    },
+    {
+      "feature": "stoch_d",
+      "importance": 4.53
+    },
+    {
+      "feature": "rsi_14",
+      "importance": 4.05
+    },
+    {
+      "feature": "macd_signal",
+      "importance": 3.9
+    },
+    {
+      "feature": "bb_position",
+      "importance": 3.57
+    },
+    {
+      "feature": "atr_14",
+      "importance": 2.71
     },
     {
       "feature": "cci",
-      "importance": 2.8
+      "importance": 2.68
     },
     {
-      "feature": "sma_50",
+      "feature": "ema_21",
       "importance": 2.62
     }
   ],
   "retention_days": 90,
-  "elapsed_sec": 20.01
+  "elapsed_sec": 130.95
 }

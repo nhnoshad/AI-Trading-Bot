@@ -25,7 +25,7 @@ class Signal(Base):
     entry_price = Column(Float)
     analysis_ms = Column(Float, default=0.0)
     indicators_json = Column(Text)        # JSON blob
-    features_json = Column(Text)          # 28 raw features JSON for outcome-based learning
+    features_json = Column(Text)          # 38 raw features JSON for outcome-based learning
     model_preds_json = Column(Text)       # Individual model probabilities (xgb, lgbm, rf)
     reasons_json = Column(Text)           # JSON blob
     recommended_duration = Column(Integer)
@@ -90,7 +90,7 @@ class LearningSample(Base):
     actual_label = Column(Integer)             # 1 = UP (BUY won), 0 = DOWN (SELL won)
     was_correct = Column(Boolean)
     confidence = Column(Float)
-    features_json = Column(Text)               # 28 indicator values
+    features_json = Column(Text)               # 38 indicator values
     model_preds_json = Column(Text)            # {'xgb': 0.72, 'lgbm': 0.68, 'rf': 0.61}
     source = Column(String(20), default='live_trade')  # live_trade / auto_verify / historical
 

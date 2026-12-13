@@ -4,14 +4,17 @@ Reverse-engineered market dynamics for Quotex binary options (1m & 5m charts):
 1. Multi-Timeframe Confluence (5M Trend + 1M Sniper Trigger):
    - Aggregates 1m candles into synthetic 5m candles.
    - Evaluates 5m Macro Trend (EMA-9 vs EMA-21, 5m RSI slope).
-   - Only approves trades aligned with the higher timeframe, filtering out 45%+ false breakouts.
+   - Aligns the 1m signal with the 5m trend. The old "filters out 45%+ false
+     breakouts" line had no source and is removed.
 2. Micro-Second Velocity Lock (:57-Second Confirmation):
    - Evaluates tick speed (ticks/sec) and tick deceleration in the final seconds of candle.
    - Flags last-second algorithmic spikes and traps before locking trade.
-3. Fractal Hurst Exponent (H) & Market Memory Engine:
-   - H < 0.44: Anti-Persistent / Mean-Reverting Trap regime (Quotex ping-pong reversals).
-   - H > 0.56: Persistent Momentum Trend regime (Quotex algorithmic continuation).
-   - 0.44 <= H <= 0.56: Random Walk / Choppy Noise (Safe WAIT filter).
+3. Kaufman Efficiency Proxy & Market Memory Engine:
+   - This is NOT a true Hurst exponent. It is the Kaufman efficiency ratio
+     (net move / total move), rescaled to 0.20-0.80 and clipped to 0.15-0.85.
+   - Low value: price travels far but ends near the start (mean-reverting).
+   - High value: net move is large compared with the path (persistent trend).
+   - The 0.44 / 0.56 cut-offs are heuristics, not measured probabilities.
 4. Volume-Spread Absorption (VSA) Stopping Volume:
    - Ultra-high volume + narrow body + long upper wick -> Institutional absorption (PUT).
    - Ultra-high volume + narrow body + long lower wick -> Institutional defense (CALL).
@@ -20,7 +23,8 @@ Reverse-engineered market dynamics for Quotex binary options (1m & 5m charts):
 6. Quotex 3-to-5 Bar Run Exhaustion Guard:
    - Reversal probability spikes when consecutive candles >= 3 and rejection wick forms.
 7. 00-Second Micro-Gap Fill Analysis:
-   - Quotex opening price micro-gaps have a 76% fill probability in mean-reverting regimes.
+   - Measures the gap between the candle open and the next tick. The old
+     "76% fill probability" line had no source and is removed.
 8. Psychological Round Number Rejection (.000, .500, .200, .800):
    - Quotex algorithmic pricing respects major round grid levels.
 """
@@ -42,6 +46,7 @@ def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]]) -> Dict[str, An
         'ema9_5m': 0.0,
         'ema21_5m': 0.0,
         'rsi_5m': 50.0,
+        'bars_5m': 0,
         'reasons': []
     }
     if not candles_1m or len(candles_1m) < 25:
@@ -56,16 +61,42 @@ def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]]) -> Dict[str, An
     if n_5m < 5:
         return default_mtf
 
+    # Align the 5m bars to the clock (:00, :05, :10 ...). The old code took
+    # five 1m rows at a time from the start of the list, so every 5m bar was
+    # shifted by however many minutes the window started at.
     candles_5m = []
-    for i in range(n_5m):
-        sub = df_1m.iloc[i * 5 : (i + 1) * 5]
-        candles_5m.append({
-            'open': float(sub['open'].iloc[0]),
-            'high': float(sub['high'].max()),
-            'low': float(sub['low'].min()),
-            'close': float(sub['close'].iloc[-1]),
-            'volume': float(sub.get('volume', pd.Series([100])).sum()) if 'volume' in sub else 100.0
-        })
+    if 'timestamp' in df_1m.columns:
+        ts_utc = pd.to_datetime(df_1m['timestamp'], errors='coerce', utc=True)
+    else:
+        ts_utc = pd.Series(pd.NaT, index=df_1m.index)
+    if len(df_1m) > 0 and ts_utc.notna().sum() == len(df_1m):
+        epoch = pd.Timestamp('1970-01-01', tz='UTC')
+        buckets = ((ts_utc - epoch) // pd.Timedelta(seconds=300)).astype('int64')
+        df_1m = df_1m.assign(_bucket=buckets.values)
+        for _bucket, sub in df_1m.groupby('_bucket', sort=True):
+            if len(sub) < 5:
+                continue  # partial bucket: the still-forming 5m bar
+            candles_5m.append({
+                'open': float(sub['open'].iloc[0]),
+                'high': float(sub['high'].max()),
+                'low': float(sub['low'].min()),
+                'close': float(sub['close'].iloc[-1]),
+                'volume': float(sub.get('volume', pd.Series([100])).sum()) if 'volume' in sub else 100.0
+            })
+    if len(candles_5m) < 5:
+        # No usable timestamps: keep the old positional grouping.
+        candles_5m = []
+        for i in range(n_5m):
+            sub = df_1m.iloc[i * 5 : (i + 1) * 5]
+            candles_5m.append({
+                'open': float(sub['open'].iloc[0]),
+                'high': float(sub['high'].max()),
+                'low': float(sub['low'].min()),
+                'close': float(sub['close'].iloc[-1]),
+                'volume': float(sub.get('volume', pd.Series([100])).sum()) if 'volume' in sub else 100.0
+            })
+    if len(candles_5m) < 5:
+        return default_mtf
 
     df_5m = pd.DataFrame(candles_5m)
     closes_5m = df_5m['close']
@@ -101,6 +132,7 @@ def analyze_multi_timeframe_5m(candles_1m: List[Dict[str, Any]]) -> Dict[str, An
         'ema9_5m': round(float(ema9_5m), 5),
         'ema21_5m': round(float(ema21_5m), 5),
         'rsi_5m': round(float(rsi_5m), 1),
+        'bars_5m': len(candles_5m),
         'reasons': reasons
     }
 
@@ -191,11 +223,14 @@ def analyze_micro_second_velocity(micro_ticks: Optional[Dict[str, Any]] = None, 
 
 def calculate_fractal_hurst(prices: np.ndarray, period: int = 24) -> Tuple[float, str]:
     """
-    Calculates the rolling Fractal Hurst Exponent (H) using Kaufman efficiency and fractal dimension.
+    Kaufman efficiency ratio, rescaled to look like a Hurst value. This is a
+    proxy, not the real Hurst exponent: a true Hurst needs a range analysis
+    (R/S) over many lags. The name is kept for API compatibility.
     Returns: (hurst_value, market_memory_regime)
-      - H < 0.44: 'MEAN_REVERTING_TRAP'
-      - H > 0.56: 'PERSISTENT_TREND'
-      - 0.44 <= H <= 0.56: 'RANDOM_WALK_NOISE'
+      - value < 0.44: 'MEAN_REVERTING_TRAP'
+      - value > 0.56: 'PERSISTENT_TREND'
+      - 0.44 <= value <= 0.56: 'RANDOM_WALK_NOISE'
+    The 0.44 / 0.56 cut-offs are heuristics, not measured probabilities.
     """
     if len(prices) < 12:
         return 0.50, 'RANDOM_WALK_NOISE'

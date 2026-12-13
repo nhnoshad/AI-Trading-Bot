@@ -393,11 +393,25 @@
 
   const pairRecentTicks = {};
 
-  function recordLivePairPrice(pair, price, decimals = null) {
+  // Reference price for a pair, taken from its candle closes (real chart data).
+  // Some feed payloads carry numbers from another scale (e.g. 0.00004 next to
+  // 54.93) with the right asset name; they are checked against this anchor.
+  function getPairAnchor(norm) {
+    const buf = pairCandleBuffers[norm] || pairCandleBuffers[getCorePairKey(norm)];
+    if (!buf || !buf.length) return 0;
+    const closes = buf.slice(-20).map(c => Number(c.close)).filter(v => Number.isFinite(v) && v > 0);
+    return closes.length >= 3 ? medianOf(closes) : 0;
+  }
+
+  function recordLivePairPrice(pair, price, decimals = null, side = null) {
     const p = parseFloat(price);
     if (!Number.isFinite(p) || p <= 0) return;
     const norm = normalizePairName(pair);
     const core = getCorePairKey(norm);
+    const hist = pairRecentTicks[norm] || [];
+    const tickMed = hist.length >= 6 ? medianOf(hist.map(t => t.price)) : 0;
+    const anchor = getPairAnchor(norm) || tickMed;
+    if (anchor > 0 && Math.abs(p - anchor) / anchor > 0.2) return;
     pairLatestPrices[norm] = p;
     if (core) pairLatestPrices[core] = p;
     if (decimals !== null && Number.isFinite(decimals)) {
@@ -411,8 +425,138 @@
     // Keep rolling 60-tick window for sub-second micro-tick microstructure analysis
     if (!pairRecentTicks[norm]) pairRecentTicks[norm] = [];
     const tBuf = pairRecentTicks[norm];
-    tBuf.push({ price: p, ts: Date.now() });
-    if (tBuf.length > 60) tBuf.shift();
+    tBuf.push({ price: p, ts: Date.now(), side: (side === 0 || side === 1) ? side : null });
+    if (tBuf.length > 120) tBuf.shift();
+    scheduleFootprintRender(norm);
+  }
+
+  // Per-price footprint from live ticks. Quotex sends no trade size, so each
+  // tick counts as 1 and the tick rule (rising price = buyer, falling = seller)
+  // sets the side. The backend receives this summary in micro_ticks.footprint.
+  function medianOf(nums) {
+    const s = nums.slice().sort((a, b) => a - b);
+    if (!s.length) return 0;
+    const m = Math.floor(s.length / 2);
+    return s.length % 2 ? s[m] : (s[m - 1] + s[m]) / 2;
+  }
+
+  function getFootprint(pair) {
+    const norm = normalizePairName(pair);
+    const all = (pairRecentTicks[norm] || []).filter(t => Number.isFinite(t.price) && t.price > 0).slice(-90);
+    const empty = { levels: [], buyer: 0, seller: 0, total: 0, delta: 0, dominance: 0, poc: null, decimals: 5 };
+    if (all.length < 6) return empty;
+    // Drop ticks far from the real price so one bad or foreign value cannot
+    // stretch the price grid (that made the POC land on 0 and left 2 rows).
+    // No candle anchor yet (right after a page load) means the pair price is
+    // not known, so wait instead of guessing from raw ticks.
+    const ref = getPairAnchor(norm);
+    if (!(ref > 0)) return empty;
+    const buf = all.filter(t => Math.abs(t.price - ref) / ref <= 0.2);
+    if (buf.length < 6) return empty;
+    let min = Infinity, max = -Infinity;
+    for (const t of buf) { if (t.price < min) min = t.price; if (t.price > max) max = t.price; }
+    if (!(max > min)) return empty;
+    const dec = pairDecimals[norm] ?? 5;
+    const tickSize = Math.pow(10, -dec);
+    const step = Math.max(tickSize, (max - min) / 6);
+    const keyDec = Math.min(12, Math.max(0, Math.ceil(-Math.log10(step)) + 1));
+    const map = new Map();
+    let prev = null, buyer = 0, seller = 0;
+    for (const t of buf) {
+      const key = Number((Math.round(t.price / step) * step).toFixed(keyDec));
+      if (!map.has(key)) map.set(key, { price: key, buy: 0, sell: 0 });
+      const cell = map.get(key);
+      if (prev !== null && t.price > prev) { cell.buy++; buyer++; }
+      else if (prev !== null && t.price < prev) { cell.sell++; seller++; }
+      prev = t.price;
+    }
+    const levels = [...map.values()].sort((a, b) => b.price - a.price);
+    if (levels.length < 2) return empty;
+    const total = buyer + seller;
+    if (!total) return empty;
+    let poc = null, pocTot = -1;
+    for (const l of levels) {
+      const s = l.buy + l.sell;
+      if (s > pocTot) { pocTot = s; poc = l.price; }
+    }
+    if (!(poc > 0)) return empty;
+    return {
+      levels,
+      buyer,
+      seller,
+      total,
+      delta: buyer - seller,
+      dominance: Math.round(((buyer - seller) / total) * 100) / 100,
+      poc: poc === null ? null : poc,
+      decimals: dec
+    };
+  }
+
+  let lastFootprintRender = 0;
+  function scheduleFootprintRender(pair) {
+    const now = Date.now();
+    if (now - lastFootprintRender < 600) return;
+    if (pair !== normalizePairName(currentPair)) return;
+    lastFootprintRender = now;
+    renderFootprint();
+  }
+
+  function renderFootprint() {
+    if (!overlayElement) return;
+    const rowsEl = overlayElement.querySelector('#ov-fp-rows');
+    if (!rowsEl) return;
+    const sumEl = overlayElement.querySelector('#ov-fp-sum');
+    const noteEl = overlayElement.querySelector('#ov-fp-note');
+    const fp = getFootprint(currentPair);
+    if (!fp.total) {
+      rowsEl.innerHTML = '';
+      if (sumEl) sumEl.textContent = '--';
+      if (noteEl) noteEl.textContent = 'Waiting for live ticks...';
+      return;
+    }
+    const maxSide = Math.max(...fp.levels.map(l => Math.max(l.buy, l.sell)), 1);
+    // Small prices (crypto) need more decimals than the pair default.
+    const fmt = (v) => {
+      if (v === null || v === undefined || !Number.isFinite(Number(v))) return '--';
+      const n = Number(v);
+      const abs = Math.abs(n);
+      if (abs >= 1) return n.toFixed(Math.min(8, Math.max(2, fp.decimals)));
+      const extra = Math.max(fp.decimals, 2 + Math.ceil(-Math.log10(abs || 1e-9)));
+      return n.toFixed(Math.min(12, extra));
+    };
+    rowsEl.innerHTML = fp.levels.slice(0, 6).map(l => {
+      const bw = Math.max(l.buy ? 12 : 0, Math.round((l.buy / maxSide) * 100));
+      const sw = Math.max(l.sell ? 12 : 0, Math.round((l.sell / maxSide) * 100));
+      return `<div class="ov-fp-row">
+        <div class="ov-fp-cell sell"><div class="ov-fp-bar sell" style="width:${sw}%">${l.sell || ''}</div></div>
+        <div class="ov-fp-price">${fmt(l.price)}</div>
+        <div class="ov-fp-cell buy"><div class="ov-fp-bar buy" style="width:${bw}%">${l.buy || ''}</div></div>
+      </div>`;
+    }).join('');
+    const pct = Math.round((fp.buyer / fp.total) * 100);
+    if (sumEl) sumEl.textContent = `🟢 ${pct}% buy / 🔴 ${100 - pct}% sell`;
+    if (noteEl) {
+      const d = fp.delta > 0 ? `+${fp.delta}` : `${fp.delta}`;
+      const verdict = fp.dominance >= 0.3 ? 'buyers control'
+        : (fp.dominance <= -0.3 ? 'sellers control' : 'balanced flow');
+      noteEl.textContent = `Tick flow • Delta ${d} • POC ${fmt(fp.poc)} • ${verdict} • ${fp.total} ticks`;
+    }
+  }
+
+  // Put the live footprint verdict above the other reasons. The backend may
+  // already include its own footprint line, but the locked candle keeps old
+  // reasons, so the overlay always shows the current tick flow first.
+  function renderReasonsWithFootprint(el, reasons) {
+    if (!el) return;
+    const lines = Array.isArray(reasons) ? reasons.slice() : [];
+    const fp = getFootprint(currentPair);
+    if (fp.total >= 8) {
+      const pct = Math.round((fp.buyer / fp.total) * 100);
+      const verdict = fp.dominance >= 0.3 ? 'buyers control'
+        : (fp.dominance <= -0.3 ? 'sellers control' : 'balanced');
+      lines.unshift(`👣 Footprint: ${verdict}, ${pct}% buy (${fp.total} ticks)`);
+    }
+    el.innerHTML = lines.slice(0, 3).map(r => `<div class="ov-reason">• ${r}</div>`).join('');
   }
 
   function getRecentTickMetrics(pair) {
@@ -508,12 +652,16 @@
     const msg = event.data;
 
     if (msg.source === 'AI_BOT_WS_TICK') {
+      // A tick with no asset name has an unknown origin. Its value can be a
+      // depth or history number (e.g. 0.00004) and it would land on the
+      // current pair, so skip it.
+      if (!msg.asset) return;
       if (typeof msg.timestamp === 'number' && msg.timestamp > 1e9) {
         const brokerTs = msg.timestamp < 1e11 ? msg.timestamp * 1000 : msg.timestamp;
         brokerClockOffset = Math.round(brokerTs - Date.now());
       }
       const tickPair = normalizePairName(msg.asset || currentPair);
-      recordLivePairPrice(tickPair, msg.price, msg.decimals);
+      recordLivePairPrice(tickPair, msg.price, msg.decimals, msg.side);
       lastWsTick = {
         pair: tickPair,
         core: getCorePairKey(tickPair),
@@ -901,14 +1049,12 @@
     return 5;                       // Currencies, Ripple, Cardano -> 5 decimals
   }
 
-  function deterministicUnitRand(pairHash, stepIndex, salt = 0) {
-    let x = (pairHash ^ (stepIndex * 374761393) ^ (salt * 668265263)) >>> 0;
-    x = ((x ^ (x >> 13)) * 1274126177) >>> 0;
-    x = (x ^ (x >> 16)) >>> 0;
-    return (x % 100000) / 100000.0;
-  }
-
-  function buildCandleWindowForPair(pair, count = 2880) {
+  function buildCandleWindowForPair(pair, count = 120) {
+    // Real candles only. The old version filled the missing history with a
+    // sine + noise pattern. Those fake bars were sent as if they were market
+    // data, so every signal built on them was meaningless. If the buffer is
+    // short, send only the real bars; the backend answers WAIT and says how
+    // many candles it still needs.
     if (!pair) return [];
     const state = extractLivePageMarketState();
     const livePrice = state.price;
@@ -916,8 +1062,10 @@
       aggregateTickToCandle(pair, livePrice, Date.now());
     }
 
-    const targetPrice = livePrice || getBasePriceForPair(pair);
-    const decimals = getDecimalsForPrice(pair, targetPrice);
+    const existing = pairCandleBuffers[pair] || [];
+    const lastClose = livePrice || (existing.length ? existing[existing.length - 1].close : null);
+    if (!lastClose) return [];
+    const decimals = getDecimalsForPrice(pair, lastClose);
 
     // Track the live active forming candle
     let curCandle = pairTickCandles[pair];
@@ -925,106 +1073,30 @@
       curCandle = {
         bucket: Math.floor(Date.now() / 60000) * 60000,
         timestamp: Date.now(),
-        open: targetPrice,
-        high: targetPrice,
-        low: targetPrice,
-        close: targetPrice,
-        volume: 1
+        open: lastClose,
+        high: lastClose,
+        low: lastClose,
+        close: lastClose,
+        volume: 0
       };
       pairTickCandles[pair] = curCandle;
     } else {
-      curCandle.close = targetPrice;
-      curCandle.high = Math.max(curCandle.high, targetPrice);
-      curCandle.low = Math.min(curCandle.low, targetPrice);
+      curCandle.close = lastClose;
+      curCandle.high = Math.max(curCandle.high, lastClose);
+      curCandle.low = Math.min(curCandle.low, lastClose);
     }
 
-    const existing = pairCandleBuffers[pair] || [];
-    if (existing.length >= count) {
-      const sliced = existing.slice(-(count - 1)).map(c => ({ ...c }));
-      sliced.push({
-        timestamp: new Date(curCandle.timestamp).toISOString(),
-        open: Number(curCandle.open.toFixed(decimals)),
-        high: Number(Math.max(curCandle.high, curCandle.open, curCandle.close).toFixed(decimals)),
-        low: Number(Math.min(curCandle.low, curCandle.open, curCandle.close).toFixed(decimals)),
-        close: Number(curCandle.close.toFixed(decimals)),
-        volume: curCandle.volume || 1000
-      });
-      return sliced;
-    }
-
-    // Number of candles to synthesize backwards to reach full 2-day (count) window
-    const synthCount = Math.max(1, count - existing.length - 1);
-    const anchorPrice = existing.length > 0 ? (existing[0].open || curCandle.open) : curCandle.open;
-    const scale = anchorPrice * 0.00042;
-    let pairHash = 2166136261;
-    for (let i = 0; i < pair.length; i++) {
-      pairHash ^= pair.charCodeAt(i);
-      pairHash = Math.imul(pairHash, 16777619) >>> 0;
-    }
-
-    const stepMs = getEffectiveTimeframeSeconds() * 1000;
-    const currentStep = Math.floor(Date.now() / (stepMs / 10));
-    const startStep = currentStep - synthCount;
-    const freq1 = 12.5 + (pairHash % 7) * 0.6;
-    const freq2 = 35.0 + ((pairHash >> 4) % 9) * 0.8;
-    const phase1 = (pairHash % 360) * (Math.PI / 180.0);
-    const phase2 = ((pairHash >> 8) % 360) * (Math.PI / 180.0);
-
-    const historyCandles = [];
-    let p = anchorPrice;
-    const anchorTime = existing.length > 0
-      ? (Number(existing[0].timestamp instanceof Date ? existing[0].timestamp.getTime() : new Date(existing[0].timestamp).getTime()))
-      : Date.now();
-
-    for (let idx = 1; idx <= synthCount; idx++) {
-      const t = startStep + idx;
-      const waveFast = Math.sin(t / freq1 + phase1) * scale * 0.85;
-      const waveSlow = Math.cos(t / freq2 + phase2) * scale * 0.65;
-      const noise = (deterministicUnitRand(pairHash, t, 1) - 0.50) * scale * 0.80;
-      const meanRev = (anchorPrice - p) * 0.06;
-
-      const open = p;
-      const close = Math.max(0.00001, open + waveFast + waveSlow + noise + meanRev);
-      const wickUp = deterministicUnitRand(pairHash, t, 2) * scale * 0.40;
-      const wickDn = deterministicUnitRand(pairHash, t, 3) * scale * 0.40;
-      const high = Math.max(open, close) + wickUp;
-      const low = Math.min(open, close) - wickDn;
-      const vol = Math.round(700 + deterministicUnitRand(pairHash, t, 4) * 1600);
-
-      historyCandles.push({
-        timestamp: new Date(anchorTime - (synthCount - idx + 1) * stepMs).toISOString(),
-        open: Number(open.toFixed(decimals)),
-        high: Number(high.toFixed(decimals)),
-        low: Number(low.toFixed(decimals)),
-        close: Number(close.toFixed(decimals)),
-        volume: vol
-      });
-      p = close;
-    }
-
-    // Connect last history candle directly to anchorPrice
-    if (historyCandles.length > 0) {
-      const lastHistClose = historyCandles[historyCandles.length - 1].close;
-      const shift = anchorPrice - lastHistClose;
-      for (const hc of historyCandles) {
-        hc.open = Number((hc.open + shift).toFixed(decimals));
-        hc.close = Number((hc.close + shift).toFixed(decimals));
-        hc.high = Number(Math.max(hc.open, hc.close, hc.high + shift).toFixed(decimals));
-        hc.low = Number(Math.min(hc.open, hc.close, hc.low + shift).toFixed(decimals));
-      }
-    }
-
-    // Combine: [2-day synthetic history] + [real WebSocket candles] + [live forming candle]
-    const combined = historyCandles.concat(existing.map(c => ({ ...c })));
+    // Closed bars first, then the one bar that is still forming.
+    const combined = existing.slice(-Math.max(1, count - 1)).map(c => ({ ...c }));
     combined.push({
       timestamp: new Date(curCandle.timestamp).toISOString(),
       open: Number(curCandle.open.toFixed(decimals)),
       high: Number(Math.max(curCandle.high, curCandle.open, curCandle.close).toFixed(decimals)),
       low: Number(Math.min(curCandle.low, curCandle.open, curCandle.close).toFixed(decimals)),
       close: Number(curCandle.close.toFixed(decimals)),
-      volume: curCandle.volume || 1200
+      volume: curCandle.volume || 0
     });
-    return combined.slice(-count);
+    return combined;
   }
 
   // ── 4. Dynamic Timeframe Switching & Watcher ──────────────────────────────
@@ -1174,7 +1246,7 @@
         timeframe: currentTimeframe || '1m',
         pair: currentPair,
         min_confidence: botSettings.minConfidence || 68,
-        micro_ticks: getRecentTickMetrics(currentPair)
+        micro_ticks: { ...getRecentTickMetrics(currentPair), footprint: getFootprint(currentPair) }
       };
 
       safeSendMessage({ type: 'FETCH_SIGNAL', payload }, (result) => {
@@ -1627,11 +1699,19 @@
         </div>
       </div>
       <div class="ov-body">
+        <!-- 0. Candle footprint (shown before the prediction) -->
+        <div class="ov-fp-card" id="ov-fp-card">
+          <div class="ov-fp-head"><span>👣 CANDLE FOOTPRINT</span><span id="ov-fp-sum">--</span></div>
+          <div class="ov-fp-rows" id="ov-fp-rows"></div>
+          <div class="ov-fp-note" id="ov-fp-note">Waiting for live ticks...</div>
+        </div>
+
         <!-- 1. Prediction & 2. Duration -->
         <div class="ov-prediction-card">
           <div class="ov-section-label" id="ov-section-label">NEXT CANDLE PREDICTION</div>
           <div class="ov-signal" id="ov-signal">🔍 SCANNING...</div>
           <div class="ov-pred-action" id="ov-pred-action">Analyzing pair...</div>
+          <div class="ov-reasons" id="ov-reasons"></div>
           <div class="ov-expiry-badge" id="ov-expiry-badge">⏱️ DURATION: 1 MINUTE (60s)</div>
         </div>
 
@@ -1640,6 +1720,9 @@
           <span class="ov-pair" id="ov-pair">${currentPair || 'EUR/USD (OTC)'}</span>
           <span class="ov-price-badge" id="ov-price-badge">--</span>
         </div>
+
+        <!-- Real candle count. The backend needs 55 bars before it makes a signal. -->
+        <div class="ov-candle-count" id="ov-candle-count">Analysis: 0 real bars</div>
 
         <!-- Dynamic Timeframe Selector Bar (Synchronized with Quotex Chart) -->
         <div class="ov-tf-row" id="ov-tf-row">
@@ -1888,7 +1971,7 @@
       if (latEl) latEl.textContent = `Locked: ${activeCandlePrediction.candleMinuteStr}`;
 
       if (reasonsEl && activeCandlePrediction.reasons) {
-        reasonsEl.innerHTML = activeCandlePrediction.reasons.slice(0, 3).map(r => `<div class="ov-reason">• ${r}</div>`).join('');
+        renderReasonsWithFootprint(reasonsEl, activeCandlePrediction.reasons);
       }
 
       // Render pills from active prediction
@@ -1932,7 +2015,7 @@
       if (latEl) latEl.textContent = upcoming && upcoming.analysis_ms ? `AI: ${upcoming.analysis_ms}ms` : `Target: ${nxtStr}`;
 
       if (reasonsEl && upcoming && upcoming.reasons) {
-        reasonsEl.innerHTML = upcoming.reasons.slice(0, 3).map(r => `<div class="ov-reason">• ${r}</div>`).join('');
+        renderReasonsWithFootprint(reasonsEl, upcoming.reasons);
       }
 
       if (upcoming) renderIndicatorPills(upcoming.indicators);
@@ -2011,6 +2094,7 @@
     }
 
     updateOverlayCandleCount();
+    renderFootprint();
   }
 
   function renderIndicatorPills(indicators) {
@@ -2063,9 +2147,11 @@
     if (!overlayElement) return;
     const el = overlayElement.querySelector('#ov-candle-count');
     const liveP = currentPrice || pairLatestPrices[currentPair] || (lastSignal && lastSignal.entry_price) || '--';
-    const cCount = (lastSignal && lastSignal.candles_analyzed) ? lastSignal.candles_analyzed : 2880;
-    const hCount = (lastSignal && lastSignal.history_hours) ? `${lastSignal.history_hours}h` : '48h';
-    if (el) el.textContent = `Analysis: 2 Days (${cCount} bars, ${hCount}) | ${currentPair || 'EUR/USD'}`;
+    const cCount = (lastSignal && lastSignal.candles_analyzed) ? lastSignal.candles_analyzed : (pairCandleBuffers[currentPair] || []).length;
+    const hCount = (lastSignal && lastSignal.history_hours) ? `${lastSignal.history_hours}h` : '';
+    const need = lastSignal && lastSignal.signal === 'WAIT' && cCount < 55 ? ' (collecting real candles)' : '';
+    const barWord = cCount === 1 ? 'bar' : 'bars';
+    if (el) el.textContent = `Analysis: ${cCount} real ${barWord}${hCount ? ', ' + hCount : ''}${need} | ${currentPair || 'EUR/USD'}`;
   }
 
   let noticeHideTimer = null;

@@ -25,6 +25,10 @@ logger = logging.getLogger(__name__)
 # same candle at the same time.
 SOFT_GUARD_PENALTY = 0.05
 
+# The extension now sends real candles only. Below this depth the 38 indicators
+# are not stable, so the bot answers WAIT and says how many candles it needs.
+MIN_PREDICT_CANDLES = 55
+
 BASE_DIR = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
 MODELS_DIR = os.path.join(BASE_DIR, 'models')
 PAIR_DATA_DIR = os.path.join(BASE_DIR, 'data', 'pair_datasets')
@@ -50,7 +54,9 @@ class TradingPredictor:
         self.scaler = None
         self.unhealthy_models = set()
         self.model_version = settings.MODEL_VERSION
-        self.confidence_threshold = 0.68   # Raised to 0.68 (68%) for Elite Quotex Sniping Filter
+        # Single source of truth: app.core.config.settings.CONFIDENCE_THRESHOLD
+        # (0.68). The old hardcoded 0.68 here made the config value unused.
+        self.confidence_threshold = float(settings.CONFIDENCE_THRESHOLD)
         self.last_prediction_time: Optional[str] = None
         self.start_time = time.time()
         self._load_models()
@@ -347,6 +353,55 @@ class TradingPredictor:
         ratio = max(buy_pts, sell_pts) / total
         return direction, min(0.95, max(0.55, ratio))
 
+    def _collecting_candles_result(
+        self,
+        candles: List[Dict],
+        pair: str,
+        timeframe: str,
+        t0: float,
+    ) -> Dict[str, Any]:
+        """Return an honest WAIT while the real candle history is too short."""
+        last_close = 0.0
+        if candles:
+            try:
+                last_close = float(candles[-1].get('close') or 0.0)
+            except (TypeError, ValueError):
+                last_close = 0.0
+        have = len(candles)
+        analysis_ms = round((time.perf_counter() - t0) * 1000, 2)
+        reason = (
+            f'⏳ Collecting real candles: {have}/{MIN_PREDICT_CANDLES}. '
+            'No signal is made until the history is deep enough.'
+        )
+        return {
+            'signal': 'WAIT',
+            'confidence': 0.0,
+            'strength': 'WEAK',
+            'entry_price': last_close,
+            'pair': pair,
+            'timeframe': timeframe,
+            'dynamic_gate_threshold': round(self.confidence_threshold * 100, 1),
+            'next_candle_summary': reason,
+            'sniper_entry_advice': 'Wait and let the bot collect real candles',
+            'epistemic_uncertainty': {'ensemble_std': 0.0, 'uncertainty_level': 'HIGH', 'unanimous_consensus': False},
+            'pattern': {'pattern_name': 'Normal Price Action', 'direction': 'NEUTRAL', 'type': 'NONE', 'reliability': 'LOW', 'action_advice': 'Wait'},
+            'detected_pattern': {'pattern_name': 'Normal Price Action', 'direction': 'NEUTRAL', 'type': 'NONE', 'reliability': 'LOW', 'action_advice': 'Wait'},
+            'quotex_dynamics': {},
+            'candles_analyzed': have,
+            'history_hours': 0,
+            'analysis_ms': analysis_ms,
+            'indicators': {},
+            'features': {},
+            'model_votes': {},
+            'ensemble_weights': {},
+            'reasons': [reason],
+            'recommended_duration': 60,
+            'current_candle': {'direction': 'NEUTRAL', 'change_pct': 0.0, 'achieved_position': 'Collecting candles'},
+            'next_candle_prediction': {'action': 'WAIT', 'direction': 'WAIT', 'duration_seconds': 60, 'duration_text': '1 min (60s)', 'summary': 'Collecting candles'},
+            'timestamp': datetime.now(timezone.utc).replace(tzinfo=None).isoformat() + 'Z',
+            'model_version': self.model_version,
+        }
+
     def predict(
         self,
         candles: List[Dict],
@@ -364,6 +419,8 @@ class TradingPredictor:
         if min_confidence_override is None and min_confidence is not None:
             min_confidence_override = min_confidence / 100.0 if min_confidence > 1 else min_confidence
         t0 = time.perf_counter()
+        if len(candles) < MIN_PREDICT_CANDLES:
+            return self._collecting_candles_result(candles, pair, timeframe, t0)
         df = calculate_indicators(candles)
         latest_row = df.iloc[-1]
         entry_price = float(latest_row['close'])
@@ -380,12 +437,13 @@ class TradingPredictor:
             analysis_ms = round((time.perf_counter() - t0) * 1000, 2)
             return {
                 'signal': 'WAIT',
-                'confidence': 54.0,
+                # No model ran, so report no fake confidence value.
+                'confidence': 0.0,
                 'strength': 'BLOCKED',
                 'entry_price': entry_price,
                 'pair': pair,
                 'timeframe': timeframe,
-                'dynamic_gate_threshold': 68.0,
+                'dynamic_gate_threshold': round(self.confidence_threshold * 100, 1),
                 'next_candle_summary': f'Smart Loss Streak Filter: {pair} in cooldown — {secs_left}s remaining',
                 'sniper_entry_advice': f'Capital Protection Mode: 3 consecutive losses detected — waiting {secs_left}s before re-engaging',
                 'epistemic_uncertainty': {'ensemble_std': 0.0, 'uncertainty_level': 'HIGH', 'unanimous_consensus': False},
@@ -471,6 +529,11 @@ class TradingPredictor:
             else:
                 ml_proba = self.model.predict_proba(features_scaled)[0]
 
+            if not model_preds:
+                # Sub-models are out of the vote (unhealthy or missing). Keep one
+                # entry so the vote counters and the API stay consistent.
+                model_preds = {'ensemble': round(float(ml_proba[1]), 4)}
+
             ml_dir = int(np.argmax(ml_proba))
             ml_conf = float(ml_proba[ml_dir])
 
@@ -479,6 +542,11 @@ class TradingPredictor:
             # Low variance (std <= 0.045) = Strong unanimous consensus across all model architectures.
             # High variance (std > 0.085) or deadlock = Epistemic ambiguity (dangerous coin-flip noise).
             ensemble_std = 0.0
+            # Always defined: the fallback single-model path leaves model_preds empty,
+            # and the disagreement branch below reads these counters.
+            votes_buy = 0
+            votes_sell = 0
+            n_models = 0
             if model_preds:
                 prob_vals = list(model_preds.values())
                 ensemble_std = float(np.std(prob_vals))
@@ -520,7 +588,8 @@ class TradingPredictor:
             req_conflict_conf = 0.74 if min_confidence_override is None else min_confidence_override
 
             if rule_dir == -1:
-                # Indicators show sideways/chop: only trade if ML confidence is very strong (>78%)
+                # Indicators are neutral: keep the model's direction and its real
+                # confidence, with a small discount. Do not throw the model away.
                 if ml_conf >= req_chop_conf and not chop_gate:
                     prediction = ml_dir
                     confidence_raw = ml_conf * 0.85
@@ -528,8 +597,11 @@ class TradingPredictor:
                     prediction = ml_dir
                     confidence_raw = ml_conf
                 else:
-                    prediction = -1
-                    confidence_raw = 0.54
+                    prediction = ml_dir
+                    confidence_raw = ml_conf * 0.90
+                    early_guard_notes.append(
+                        'ℹ️ Neutral indicators: model direction kept with a 10% confidence discount'
+                    )
             elif rule_dir == ml_dir:
                 # Both trained ML model and technical indicators agree → High confidence
                 prediction = ml_dir
@@ -539,8 +611,7 @@ class TradingPredictor:
                 confidence_raw = min(0.95, ml_conf * ml_weight + rule_conf * rule_weight + 0.02)
                 # Extra suppression in choppy markets even when both agree
                 if chop_gate and confidence_raw < 0.72:
-                    prediction = -1
-                    confidence_raw = 0.54
+                    confidence_raw = max(0.48, confidence_raw - SOFT_GUARD_PENALTY)
             else:
                 # ML model and short-term indicators disagree on direction
                 votes_for_ml = votes_buy if ml_dir == 1 else votes_sell
@@ -551,11 +622,15 @@ class TradingPredictor:
                     prediction = ml_dir
                     confidence_raw = ml_conf
                 else:
-                    prediction = -1
-                    confidence_raw = 0.54
+                    # Model and indicators disagree: keep the model direction but
+                    # trust it less. Hard WAIT with a fixed 0.54 hid real signals.
+                    prediction = ml_dir
+                    confidence_raw = ml_conf * 0.85
+                    early_guard_notes.append(
+                        'ℹ️ Indicators disagree with the model: model direction kept with a 15% confidence discount'
+                    )
                 if chop_gate:
-                    prediction = -1
-                    confidence_raw = 0.52
+                    confidence_raw = max(0.48, confidence_raw - SOFT_GUARD_PENALTY)
         else:
             prediction, confidence_raw = rule_dir, rule_conf
             p_up = confidence_raw if prediction == 1 else (1.0 - confidence_raw)
@@ -614,17 +689,17 @@ class TradingPredictor:
                     confidence_raw = min(0.98, confidence_raw + 0.045)
                     quant_reasons.append("🎯 Quant Rule 1: 1M Trigger aligned with 5M Macro Bullish Trend")
                 elif prediction == 0:
-                    prediction = -1
-                    confidence_raw = max(0.48, confidence_raw - 0.12)
-                    quant_reasons.append("⛔ Quant Rule 1 Lock: 5M Macro Trend is BULLISH — Counter-trend SELL strictly blocked")
+                    # Soft penalty: counter-trend trades are weaker, not forbidden
+                    confidence_raw = max(0.48, confidence_raw - 0.06)
+                    quant_reasons.append("⚠️ Quant Rule 1: 5M Macro Trend is BULLISH — counter-trend SELL penalised, not blocked")
             elif mtf_trend == 'BEARISH':
                 if prediction == 0:
                     confidence_raw = min(0.98, confidence_raw + 0.045)
                     quant_reasons.append("🎯 Quant Rule 1: 1M Trigger aligned with 5M Macro Bearish Trend")
                 elif prediction == 1:
-                    prediction = -1
-                    confidence_raw = max(0.48, confidence_raw - 0.12)
-                    quant_reasons.append("⛔ Quant Rule 1 Lock: 5M Macro Trend is BEARISH — Counter-trend BUY strictly blocked")
+                    # Soft penalty: counter-trend trades are weaker, not forbidden
+                    confidence_raw = max(0.48, confidence_raw - 0.06)
+                    quant_reasons.append("⚠️ Quant Rule 1: 5M Macro Trend is BEARISH — counter-trend BUY penalised, not blocked")
 
             # Method 2: The 3-to-5 Candle Exhaustion Rule (Anti-Trap)
             consec = int(latest_row.get('consecutive_same_direction', 0))
@@ -670,7 +745,7 @@ class TradingPredictor:
             # Hard blocks: only these two can force WAIT
             if is_trap and min_confidence_override is None:
                 prediction = -1
-                confidence_raw = 0.48
+                confidence_raw = min(confidence_raw, 0.48)
                 quant_reasons.append("⚡ Quant Rule 4 Trap: Micro-tick algorithmic trap detected in final seconds")
             elif abs(m_vel) > 0.40 and min_confidence_override is None:
                 if prediction == 1 and (m_dir == 'DOWN' or m_vel < -0.35):
@@ -702,6 +777,26 @@ class TradingPredictor:
                     confidence_raw = max(0.48, confidence_raw - 0.07)
                     opp_dir = "Bearish" if m_ofi <= -0.50 else "Bullish"
                     quant_reasons.append(f"⚡ Quant Rule 4 OFI Divergence: Heavy opposing tick order flow ({opp_dir} OFI {m_ofi:+.2f}) — confidence reduced, not blocked")
+
+            # Footprint (per-price tick buys vs sells) from the extension.
+            # Quotex sends no trade size, so counts are tick counts.
+            fp = micro_ticks.get('footprint') if isinstance(micro_ticks.get('footprint'), dict) else None
+            if fp and min_confidence_override is None:
+                fp_total = int(float(fp.get('total') or 0))
+                fp_dom = float(fp.get('dominance') or 0.0)
+                fp_poc = fp.get('poc')
+                if prediction == -1 and fp_total >= 8:
+                    side = 'buyers' if fp_dom > 0 else ('sellers' if fp_dom < 0 else 'neither side')
+                    quant_reasons.insert(0, f"👣 Footprint: {side} control ({fp_dom:+.0%} tick delta, {fp_total} ticks)")
+                if prediction != -1 and fp_total >= 10 and abs(fp_dom) >= 0.30:
+                    if (prediction == 1 and fp_dom > 0) or (prediction == 0 and fp_dom < 0):
+                        confidence_raw = min(0.98, confidence_raw + 0.02)
+                        quant_reasons.insert(0, f"👣 Footprint: tick flow agrees ({fp_dom:+.0%} delta, {fp_total} ticks)")
+                    else:
+                        confidence_raw = max(0.48, confidence_raw - 0.04)
+                        quant_reasons.insert(0, f"👣 Footprint divergence: tick delta {fp_dom:+.0%} against the signal ({fp_total} ticks)")
+                elif prediction != -1 and fp_poc is not None and fp_total >= 5:
+                    quant_reasons.insert(0, f"👣 Footprint balanced: POC near {fp_poc} ({fp_total} ticks)")
 
         # Quotex Algorithmic Trend, VSA & Fractal Hurst Synergy
         if not q_exhaustion and prediction != -1:
@@ -774,6 +869,12 @@ class TradingPredictor:
         if quotex_dyn.get('reasons'):
             for qr in quotex_dyn['reasons']:
                 reasons.insert(0, f"Quotex Engine: {qr}")
+
+        # Footprint is the newest evidence, so the overlay shows it first.
+        for i, r in enumerate(reasons):
+            if r.startswith('👣'):
+                reasons.insert(0, reasons.pop(i))
+                break
 
         duration_map = {'30s': 30, '1m': 60, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600}
         recommended_duration = duration_map.get(timeframe, 60)

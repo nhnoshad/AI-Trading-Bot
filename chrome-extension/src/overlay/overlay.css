@@ -358,6 +358,76 @@
 .ov-reasons {
   font-size: 10px;
   color: #aaa;
+  max-height: 84px;
+  overflow-y: auto;
+}
+
+.ov-fp-card {
+  background: #141428;
+  border-radius: 6px;
+  padding: 6px 8px;
+}
+
+.ov-fp-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 6px;
+  font-size: 9px;
+  letter-spacing: 0.5px;
+  color: #8899aa;
+  white-space: nowrap;
+}
+
+.ov-fp-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  margin-top: 5px;
+}
+
+.ov-fp-row {
+  display: grid;
+  grid-template-columns: 1fr 62px 1fr;
+  align-items: center;
+  gap: 4px;
+}
+
+.ov-fp-cell { display: flex; }
+.ov-fp-cell.sell { justify-content: flex-end; }
+.ov-fp-cell.buy { justify-content: flex-start; }
+
+.ov-fp-bar {
+  height: 13px;
+  min-width: 2px;
+  border-radius: 2px;
+  font-size: 9px;
+  color: #fff;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.ov-fp-bar.sell { background: rgba(255, 71, 87, 0.6); }
+.ov-fp-bar.buy { background: rgba(46, 204, 113, 0.6); }
+
+.ov-fp-price {
+  font-size: 9px;
+  color: #ccc;
+  text-align: center;
+}
+
+.ov-fp-note {
+  margin-top: 4px;
+  font-size: 9px;
+  color: #777;
+}
+
+.ov-candle-count {
+  font-size: 10px;
+  color: #8899aa;
+  background: #141428;
+  padding: 3px 7px;
+  border-radius: 4px;
 }
 
 .ov-reason { padding: 1px 0; }

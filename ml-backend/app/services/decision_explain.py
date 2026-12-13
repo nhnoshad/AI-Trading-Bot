@@ -7,17 +7,23 @@ candle got BUY, SELL or WAIT.
 
 from typing import Any, Dict, List, Optional
 
-# Ordered: first match wins. Put the broad rules last.
+# Ordered: first match wins, so the specific rules must come before the broad
+# ones. The old order put CHOPPY first with the word 'consolidat' and the bare
+# word 'trap' later, so an exhaustion-trap reason came back as CHOPPY_REGIME and
+# a micro-tick trap also came back as MICRO_TRAP, and every reason that just
+# mentioned 'confidence' came back as LOW_CONFIDENCE.
 _RULES = (
     ('LOSS_STREAK_COOLDOWN', ('cooldown', 'consecutive losses')),
+    ('EXHAUSTION', ('exhaustion', 'consecutive bull', 'consecutive bear')),
+    ('MICRO_TRAP', ('micro-tick trap', 'micro tick trap', 'last-second trap',
+                    'algorithmic trap', 'velocity lock')),
     ('HIGH_ENTROPY', ('entropy',)),
     ('ORDER_FLOW_DIVERGENCE', ('ofi divergence', 'order flow divergence')),
     ('LOW_ADX_CHOP', ('< 18', 'low-volatility', 'low volatility')),
-    ('CHOPPY_REGIME', ('choppy', 'random_walk', 'random walk', 'consolidat', 'sideways')),
-    ('MICRO_TRAP', ('micro-tick', 'micro tick', 'trap', 'velocity')),
-    ('EXHAUSTION', ('exhaustion', 'consecutive bull', 'consecutive bear')),
-    ('COUNTER_TREND', ('macro trend', 'counter-trend', 'counter trend', 'lock:')),
-    ('LOW_CONFIDENCE', ('below sniper threshold', 'confidence')),
+    ('COUNTER_TREND', ('counter-trend', 'counter trend', 'penalised, not blocked')),
+    ('LOW_CONFIDENCE', ('below sniper threshold', 'below the sniper threshold',
+                        'below threshold', 'low confidence')),
+    ('CHOPPY_REGIME', ('choppy', 'random_walk', 'random walk', 'sideways')),
 )
 
 
@@ -46,6 +52,10 @@ def explain(
     blocking = [c for c in codes if c not in ('OTHER',)]
     if signal in ('BUY', 'SELL'):
         primary = 'SIGNAL_OK'
+    elif threshold is not None and confidence < threshold:
+        # Below the gate is the honest main reason. The old code picked the
+        # first matched reason, so a neutral note could be shown as the blocker.
+        primary = 'LOW_CONFIDENCE'
     else:
         primary = blocking[0] if blocking else 'LOW_CONFIDENCE'
 

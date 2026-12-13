@@ -19,7 +19,7 @@
   const hookedSockets = new WeakSet();
   const parsedEvents = new WeakSet();
 
-  function emitTick(asset, price, timestamp, rawPriceStr) {
+  function emitTick(asset, price, timestamp, rawPriceStr, side) {
     const p = parseFloat(price);
     if (!Number.isFinite(p) || p <= 0 || p > 1e7) return;
     const ts = (typeof timestamp === 'number' && timestamp > 1e9)
@@ -36,7 +36,8 @@
       asset: asset || null,
       timestamp: ts,
       price: p,
-      decimals
+      decimals,
+      side: (side === 0 || side === 1) ? side : null
     }, '*');
   }
 
@@ -165,7 +166,7 @@
           const ts = isLikelyTimestamp(node[1]) ? node[1] : (isLikelyTimestamp(node[2]) ? node[2] : Date.now());
           const pr = isLikelyTimestamp(node[1]) ? node[2] : node[1];
           if (isLikelyPrice(pr)) {
-            emitTick(assetName, pr, ts);
+            emitTick(assetName, pr, ts, null, node[3]);
           }
           return;
         }
@@ -188,7 +189,7 @@
         const ts = isLikelyTimestamp(node[1]) ? node[1] : (isLikelyTimestamp(node[2]) ? node[2] : Date.now());
         const pr = isLikelyTimestamp(node[1]) ? node[2] : node[1];
         if (isLikelyPrice(pr)) {
-          emitTick(assetName, pr, ts);
+          emitTick(assetName, pr, ts, null, node[3]);
         }
         return;
       }

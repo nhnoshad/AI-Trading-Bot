@@ -24,6 +24,31 @@ from app.services.self_heal import get_self_healer
 logger = logging.getLogger(__name__)
 router = APIRouter()
 
+_TIMEFRAME_SECONDS = {
+    '5s': 5, '10s': 10, '15s': 15, '30s': 30,
+    '1m': 60, '2m': 120, '5m': 300, '15m': 900, '30m': 1800, '1h': 3600,
+}
+
+
+def _timeframe_to_seconds(timeframe: Optional[str]) -> int:
+    return _TIMEFRAME_SECONDS.get((timeframe or '1m').lower(), 60)
+
+
+def _candle_ts_seconds(value: Any) -> Optional[float]:
+    """Return a candle timestamp in epoch seconds, or None if unreadable."""
+    if value is None:
+        return None
+    if isinstance(value, (int, float)):
+        v = float(value)
+        return v / 1000.0 if v > 1e11 else v
+    try:
+        dt = datetime.fromisoformat(str(value).strip().replace('Z', '+00:00'))
+    except ValueError:
+        return None
+    if dt.tzinfo is None:
+        dt = dt.replace(tzinfo=timezone.utc)
+    return dt.timestamp()
+
 # ── Pydantic Schemas ─────────────────────────────────────────────────────────
 
 class Candle(BaseModel):
@@ -36,7 +61,9 @@ class Candle(BaseModel):
 
 
 class PredictRequest(BaseModel):
-    candles: List[Candle] = Field(..., min_length=50)
+    # The extension sends real candles only, so a fresh page can be short.
+    # Predictor answers WAIT (collecting candles) instead of guessing.
+    candles: List[Candle] = Field(..., min_length=1)
     timeframe: str = '1m'
     pair: str = 'EURUSD'
     min_confidence: Optional[float] = None
@@ -99,16 +126,23 @@ async def predict(request: PredictRequest, db: Session = Depends(get_db)):
             micro_ticks=request.micro_ticks
         )
 
-        # Auto-verify all matured unverified BUY/SELL signals for this pair (>= 65s old)
-        # 65 seconds = 1 full 1-minute candle (60s) + 5s grace period.
-        # This ensures the signal's candle has COMPLETELY closed before comparing prices.
-        # Using 30s was wrong: a signal from 30s ago is still inside the same open candle,
-        # so current_close ≈ entry_price → nearly always recorded as WIN regardless of reality.
-        cutoff_verify = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=65)
+        # Auto-verify against the close of the candle that follows the signal.
+        # The old code compared with the current price, so a signal could be
+        # scored inside its own candle or many candles too late. Now we look up
+        # the settled candle by its start time and use its real close.
+        tf_seconds = _timeframe_to_seconds(request.timeframe)
+        closed_by_ts = {}
+        for c in candle_dicts[:-1]:  # the last item is still forming
+            ts = _candle_ts_seconds(c.get('timestamp'))
+            if ts is not None:
+                closed_by_ts[int(round(ts))] = float(c['close'])
+
+        cutoff_verify = datetime.now(timezone.utc).replace(tzinfo=None) - timedelta(seconds=tf_seconds)
         matured_signals = (
             db.query(Signal)
             .filter(
                 Signal.pair == request.pair,
+                Signal.timeframe == request.timeframe,
                 Signal.signal.in_(['BUY', 'SELL']),
                 Signal.verified_outcome.is_(None),
                 Signal.timestamp <= cutoff_verify
@@ -117,29 +151,32 @@ async def predict(request: PredictRequest, db: Session = Depends(get_db)):
             .limit(10)
             .all()
         )
-        current_close = result['entry_price']
         for prev_sig in matured_signals:
-            if prev_sig.entry_price and current_close != prev_sig.entry_price:
-                # In binary options, any non-zero price difference (> 1e-8) is an active WIN/LOSS.
-                # If exact flat tie (diff <= 1e-8), skip to avoid recording ambiguous tie as loss.
-                price_diff = abs(current_close - prev_sig.entry_price)
-                if price_diff <= 1e-8:
-                    continue
-                went_up = current_close > prev_sig.entry_price
-                auto_res = 'WIN' if (
-                    (prev_sig.signal == 'BUY' and went_up) or
-                    (prev_sig.signal == 'SELL' and not went_up)
-                ) else 'LOSS'
-                learner.record_outcome_and_learn(
-                    db=db,
-                    signal_id=prev_sig.id,
-                    pair=prev_sig.pair,
-                    direction=prev_sig.signal,
-                    result=auto_res,
-                    confidence=prev_sig.confidence,
-                    timeframe=prev_sig.timeframe,
-                    source='auto_verify'
-                )
+            if not prev_sig.entry_price or prev_sig.timestamp is None:
+                continue
+            sig_ts = int(prev_sig.timestamp.replace(tzinfo=timezone.utc).timestamp())
+            target_start = (sig_ts // tf_seconds + 1) * tf_seconds
+            result_close = closed_by_ts.get(target_start)
+            if result_close is None:
+                continue  # settling candle not in this window yet
+            price_diff = abs(result_close - prev_sig.entry_price)
+            if price_diff <= 1e-8:
+                continue  # exact tie: no clear outcome
+            went_up = result_close > prev_sig.entry_price
+            auto_res = 'WIN' if (
+                (prev_sig.signal == 'BUY' and went_up) or
+                (prev_sig.signal == 'SELL' and not went_up)
+            ) else 'LOSS'
+            learner.record_outcome_and_learn(
+                db=db,
+                signal_id=prev_sig.id,
+                pair=prev_sig.pair,
+                direction=prev_sig.signal,
+                result=auto_res,
+                confidence=prev_sig.confidence,
+                timeframe=prev_sig.timeframe,
+                source='auto_verify'
+            )
 
         # Persist current signal to DB
         features_dict = result.pop('features', {})
@@ -242,7 +279,7 @@ async def log_trade(request: LogTradeRequest, db: Session = Depends(get_db)):
         exit_price=request.exit_price,
         result=request.result,
         pnl=calc_pnl,
-        mode=request.mode if request.mode in ('PREDICTION', 'TEST') else 'PREDICTION'
+        mode=request.mode.upper() if (request.mode or '').upper() in ('AUTO', 'MANUAL', 'PREDICTION', 'TEST') else 'MANUAL'
     )
     db.add(trade)
     db.commit()
@@ -375,7 +412,8 @@ async def record_candle_outcome(request: CandleOutcomeRequest, db: Session = Dep
 @router.get('/stats')
 async def get_stats(db: Session = Depends(get_db)):
     """Get overall and daily trading statistics + equity curve."""
-    trades = db.query(Trade).order_by(Trade.id.asc()).all()
+    # Same filter as /trades: every logged trade, except test rows.
+    trades = db.query(Trade).filter(Trade.mode != 'TEST').order_by(Trade.id.asc()).all()
     signals_count = db.query(Signal).count()
     total = len(trades)
     wins = sum(1 for t in trades if t.result == 'WIN')
@@ -500,7 +538,9 @@ async def get_trades(
     db: Session = Depends(get_db)
 ):
     """Return trade history with optional filters and distinct pair catalog."""
-    q = db.query(Trade).filter(Trade.mode == 'PREDICTION')
+    q = db.query(Trade).filter(Trade.mode != 'TEST')
+    if mode and mode != 'ALL':
+        q = q.filter(Trade.mode == mode.upper())
     if pair and pair != 'ALL':
         q = q.filter(Trade.pair == pair)
     if result and result != 'ALL':
@@ -603,15 +643,25 @@ async def trigger_retrain(db: Session = Depends(get_db)):
 @router.post('/backtest')
 async def run_backtest_endpoint(request: BacktestRequest):
     """
-    Runs a real backtesting simulation on historical data (or synthetic walk if file absent)
-    using the trained ensemble model and confidence filter.
+    Runs a backtest on the stored learning memory with the trained ensemble
+    model and the confidence filter. It returns no_data when the memory file
+    is missing or empty. It never invents trades.
     """
     base_dir = os.path.abspath(os.path.join(os.path.dirname(__file__), '../..'))
     mem_csv = os.path.join(base_dir, 'data', 'rolling_30d_learning_memory.csv')
     predictor = get_predictor()
 
     if os.path.exists(mem_csv) and predictor.model is not None and predictor.scaler is not None:
-        df = pd.read_csv(mem_csv).tail(1000)
+        df = pd.read_csv(mem_csv)
+        if request.pair and 'pair' in df.columns:
+            match = df[df['pair'].astype(str).str.upper() == request.pair.upper()]
+            if len(match) > 0:
+                df = match
+        if request.timeframe and 'timeframe' in df.columns:
+            match = df[df['timeframe'].astype(str).str.lower() == request.timeframe.lower()]
+            if len(match) > 0:
+                df = match
+        df = df.tail(1000)
         X = df[FEATURE_COLUMNS].fillna(0.0).values
         y_true = df['label'].astype(int).values
         X_s = predictor.scaler.transform(X)

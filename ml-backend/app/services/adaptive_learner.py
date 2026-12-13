@@ -92,7 +92,10 @@ def compute_financial_sample_weights(
 
     # 3. High-Confidence Error Penalty
     if 'was_correct' in df.columns:
-        was_correct = df['was_correct'].astype(int)
+        # Candle self-label rows leave this blank (no prediction was made), so
+        # coerce instead of astype: a blank becomes NaN and never counts as an
+        # error.
+        was_correct = pd.to_numeric(df['was_correct'], errors='coerce')
         conf = df.get('confidence', 0.65)
         if isinstance(conf, (pd.Series, np.ndarray)):
             conf_norm = np.where(conf > 1.0, conf / 100.0, conf)

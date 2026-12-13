@@ -186,12 +186,16 @@ class CandleLearner:
             }
 
             now = datetime.now(timezone.utc).replace(tzinfo=None).isoformat()
+            # Features are computed at the close of candle N-1, which is exactly
+            # what the live predictor saw when it made the call. The label is the
+            # direction of candle N. There was no prediction, so 'was_correct' is
+            # left empty: copying the label into it claimed 100% accuracy.
             row: Dict[str, Any] = {
                 'timestamp': now,
                 'pair': pair,
                 'timeframe': timeframe,
                 'label': label,
-                'was_correct': label,
+                'was_correct': '',
                 'source': SOURCE,
             }
             row.update(features)

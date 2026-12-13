@@ -10,11 +10,17 @@ class Settings(BaseSettings):
     model_config = ConfigDict(env_file='.env', case_sensitive=True)
 
     # Server
-    HOST: str = '0.0.0.0'
+    # Local only. The API is a personal tool; it must not listen on the network.
+    HOST: str = '127.0.0.1'
     PORT: int = 8000
     DEBUG: bool = False
     SECRET_KEY: str = 'dev-secret-key-change-in-production'
-    ALLOWED_ORIGINS: list = ['*']
+    ALLOWED_ORIGINS: list = [
+        'http://localhost:3000',
+        'http://127.0.0.1:3000',
+        'http://localhost:8000',
+        'http://127.0.0.1:8000',
+    ]
 
     # Database
     DATABASE_URL: str = f'sqlite:///{DEFAULT_DB_PATH}'
@@ -25,7 +31,8 @@ class Settings(BaseSettings):
     SCALER_PATH: str = 'models/scaler.pkl'
     LABEL_ENCODER_PATH: str = 'models/label_encoder.pkl'
     MODEL_VERSION: str = '1.0.0'
-    CONFIDENCE_THRESHOLD: float = 0.65
+    # Single source of truth for the signal gate. The predictor reads this value.
+    CONFIDENCE_THRESHOLD: float = 0.68
 
     # Trading Safety
     MAX_TRADES_PER_HOUR: int = 10
