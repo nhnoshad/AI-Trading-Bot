@@ -748,6 +748,11 @@
   }
 
   function addCandleForPair(pair, candle) {
+    if (!candle ||
+        !Number.isFinite(candle.open) || !Number.isFinite(candle.high) ||
+        !Number.isFinite(candle.low) || !Number.isFinite(candle.close)) {
+      return; // ignore malformed candle (NaN values)
+    }
     if (!pairCandleBuffers[pair]) pairCandleBuffers[pair] = [];
     const buf = pairCandleBuffers[pair];
     const last = buf[buf.length - 1];
@@ -1086,8 +1091,24 @@
       curCandle.low = Math.min(curCandle.low, lastClose);
     }
 
+    const isValidCandle = (c) => c &&
+      Number.isFinite(c.open) && Number.isFinite(c.high) &&
+      Number.isFinite(c.low) && Number.isFinite(c.close) &&
+      c.open > 0 && c.high > 0 && c.low > 0 && c.close > 0;
+
     // Closed bars first, then the one bar that is still forming.
-    const combined = existing.slice(-Math.max(1, count - 1)).map(c => ({ ...c }));
+    // Drop malformed bars (NaN / null values) so the backend never answers 422.
+    const combined = existing
+      .filter(isValidCandle)
+      .slice(-Math.max(1, count - 1))
+      .map(c => ({
+        timestamp: c.timestamp,
+        open: c.open,
+        high: c.high,
+        low: c.low,
+        close: c.close,
+        volume: Number.isFinite(c.volume) ? c.volume : 0
+      }));
     combined.push({
       timestamp: new Date(curCandle.timestamp).toISOString(),
       open: Number(curCandle.open.toFixed(decimals)),
