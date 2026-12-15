@@ -175,7 +175,7 @@ candles and for candles where no trade was taken.
 
 - The sample goes to `data/rolling_30d_learning_memory.csv` with source `candle_self_label`.
 - Duplicate candles are skipped, so the same candle is stored once.
-- After `CANDLE_RETRAIN_EVERY` new candle samples (default 1000), the ensemble
+- After `CANDLE_RETRAIN_EVERY` new candle samples (default 100), the ensemble
   retrains in the background. Change it in `.env` if you want.
 - `GET /api/decisions` shows why each candle got BUY, SELL or WAIT, with short
   codes such as `HIGH_ENTROPY`, `ORDER_FLOW_DIVERGENCE`, `LOW_ADX_CHOP`,

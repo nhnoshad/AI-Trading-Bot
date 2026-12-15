@@ -62,10 +62,10 @@ class CandleLearner:
     @staticmethod
     def _read_retrain_every() -> int:
         try:
-            value = int(os.environ.get('CANDLE_RETRAIN_EVERY', '1000'))
-            return max(100, value)
+            value = int(os.environ.get('CANDLE_RETRAIN_EVERY', '100'))
+            return max(25, value)
         except Exception:
-            return 1000
+            return 100
 
     # ── Persistence ──────────────────────────────────────────────────────────
     def _load(self):
