@@ -1,7 +1,7 @@
 import React, { useEffect, useState, useCallback } from 'react'
 import {
-  LineChart, Line, BarChart, Bar,
-  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer, Legend
+  LineChart, Line,
+  XAxis, YAxis, CartesianGrid, Tooltip, ResponsiveContainer
 } from 'recharts'
 import { TrendingUp, TrendingDown, Activity, Target, Zap, AlertCircle } from 'lucide-react'
 import { tradingApi } from '../services/api'
@@ -87,18 +87,21 @@ export default function Dashboard() {
 
   const fetchData = useCallback(async () => {
     try {
-      const [healthRes, statsRes] = await Promise.all([
+      const [healthRes, statsRes, signalsRes] = await Promise.all([
         tradingApi.health(),
-        tradingApi.getStats()
+        tradingApi.getStats(),
+        tradingApi.getSignals(1)
       ])
       setConnected(true)
       setStats(statsRes.data)
+      const latest = signalsRes.data?.signals?.[0]
+      if (latest) setCurrentSignal(latest)
     } catch (e) {
       setConnected(false)
     } finally {
       setLoading(false)
     }
-  }, [setConnected, setStats])
+  }, [setConnected, setStats, setCurrentSignal])
 
   useEffect(() => {
     fetchData()
@@ -106,10 +109,10 @@ export default function Dashboard() {
     return () => clearInterval(interval)
   }, [fetchData])
 
-  // Prediction win/loss progression
-  const progressionData = Array.from({ length: 14 }, (_, i) => ({
-    day: `P${i + 1}`,
-    score: Math.max(0, Math.round(i * 1.5 + (Math.random() - 0.3) * 3))
+  // Prediction win/loss progression from real stats
+  const progressionData = (stats.equity_curve || []).map(c => ({
+    day: c.trade,
+    score: c.net_score
   }))
 
   if (loading) {
@@ -161,18 +164,24 @@ export default function Dashboard() {
         <div>
           <h2 className="text-sm font-semibold text-gray-400 uppercase tracking-wide mb-3">Prediction Progression (Wins vs Losses)</h2>
           <div className="bg-[#1a1a2e] rounded-xl p-4 border border-[#2a2a3e]">
-            <ResponsiveContainer width="100%" height={200}>
-              <LineChart data={progressionData}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#2a2a3e" />
-                <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#666' }} />
-                <YAxis tick={{ fontSize: 10, fill: '#666' }} />
-                <Tooltip
-                  contentStyle={{ background: '#1a1a2e', border: '1px solid #2a2a3e', borderRadius: 8 }}
-                  labelStyle={{ color: '#00d4ff' }}
-                />
-                <Line type="monotone" dataKey="score" stroke="#00ff88" dot={false} strokeWidth={2} />
-              </LineChart>
-            </ResponsiveContainer>
+            {progressionData.length < 2 ? (
+              <div className="h-[200px] flex items-center justify-center text-xs text-gray-500">
+                No evaluated predictions yet
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height={200}>
+                <LineChart data={progressionData}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#2a2a3e" />
+                  <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#666' }} />
+                  <YAxis tick={{ fontSize: 10, fill: '#666' }} />
+                  <Tooltip
+                    contentStyle={{ background: '#1a1a2e', border: '1px solid #2a2a3e', borderRadius: 8 }}
+                    labelStyle={{ color: '#00d4ff' }}
+                  />
+                  <Line type="monotone" dataKey="score" stroke="#00ff88" dot={false} strokeWidth={2} />
+                </LineChart>
+              </ResponsiveContainer>
+            )}
           </div>
         </div>
       </div>

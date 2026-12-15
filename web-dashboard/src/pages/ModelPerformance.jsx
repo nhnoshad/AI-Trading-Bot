@@ -5,6 +5,7 @@ import { tradingApi } from '../services/api'
 
 export default function ModelPerformance() {
   const [perf, setPerf] = useState(null)
+  const [error, setError] = useState('')
   const [retraining, setRetraining] = useState(false)
   const [retrainMsg, setRetrainMsg] = useState('')
 
@@ -12,36 +13,10 @@ export default function ModelPerformance() {
     try {
       const res = await tradingApi.getModelPerformance()
       setPerf(res.data)
+      setError('')
     } catch (e) {
-      // Fallback display when backend is offline
-      setPerf({
-        model_version: '1.0.0',
-        trained_at: new Date().toISOString(),
-        overall_accuracy: 61.4,
-        precision: 62.5,
-        recall: 59.8,
-        f1_score: 61.1,
-        confusion_matrix: [[145, 92], [88, 155]],
-        rolling_accuracy: { last_24h: 63.2, last_7d: 61.8, last_30d: 61.4, live_verified_count: 42 },
-        memory_buffer: { retention_days: 90, total_samples_stored: 1500, outcomes_since_last_retrain: 5, next_auto_retrain_in: 20 },
-        dynamic_weights: { xgb: 0.30, lgbm: 0.25, rf: 0.20, cb: 0.25 },
-        sub_models: [
-          { model: 'XGBoost', accuracy: '61.8%', precision: '62.5%', recall: '60.4%', f1: '61.4%', weight: '30%', status: 'Active' },
-          { model: 'LightGBM', accuracy: '60.4%', precision: '61.0%', recall: '59.1%', f1: '60.0%', weight: '25%', status: 'Active' },
-          { model: 'CatBoost', accuracy: '62.5%', precision: '63.1%', recall: '61.8%', f1: '62.4%', weight: '25%', status: 'Active' },
-          { model: 'Random Forest', accuracy: '58.9%', precision: '59.5%', recall: '57.8%', f1: '58.6%', weight: '20%', status: 'Active' },
-        ],
-        feature_importance: [
-          { feature: 'rsi_14', importance: 12.4 },
-          { feature: 'macd_hist', importance: 10.8 },
-          { feature: 'bb_position', importance: 9.6 },
-          { feature: 'ema_cross', importance: 8.5 },
-          { feature: 'stoch_k', importance: 7.9 },
-          { feature: 'adx', importance: 7.1 },
-          { feature: 'atr_14', importance: 6.4 },
-          { feature: 'williams_r', importance: 5.8 },
-        ]
-      })
+      setPerf(null)
+      setError('Backend offline - start run.py to load model performance.')
     }
   }
 
@@ -65,10 +40,14 @@ export default function ModelPerformance() {
   }
 
   if (!perf) {
-    return <div className="text-[#00d4ff] animate-pulse">Loading AI Model telemetry...</div>
+    return (
+      <div className={error ? 'text-xs text-red-400' : 'text-[#00d4ff] animate-pulse'}>
+        {error || 'Loading AI Model telemetry...'}
+      </div>
+    )
   }
 
-  const cm = perf.confusion_matrix || [[145, 92], [88, 155]]
+  const cm = perf.confusion_matrix || []
 
   return (
     <div className="space-y-6">

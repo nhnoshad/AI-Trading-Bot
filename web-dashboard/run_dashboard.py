@@ -15,7 +15,7 @@ HTML_FILE = os.path.join(DASHBOARD_DIR, 'standalone_dashboard.html')
 
 class DashboardHandler(SimpleHTTPRequestHandler):
     def do_GET(self):
-        if self.path in ('/', '/index.html', '/dashboard', '/history', '/backtest', '/model', '/settings', '/login'):
+        if self.path in ('/', '/index.html', '/dashboard', '/history', '/model'):
             self.send_response(200)
             self.send_header('Content-Type', 'text/html; charset=utf-8')
             self.end_headers()

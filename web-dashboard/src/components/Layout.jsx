@@ -1,7 +1,7 @@
 import React, { useState } from 'react'
 import { NavLink, useLocation } from 'react-router-dom'
 import {
-  LayoutDashboard, History, Settings, TestTube2,
+  LayoutDashboard, History,
   Brain, Menu, X, Activity, Wifi, WifiOff
 } from 'lucide-react'
 import { useStore } from '../store/useStore'
@@ -9,9 +9,7 @@ import { useStore } from '../store/useStore'
 const navItems = [
   { path: '/dashboard', icon: LayoutDashboard, label: 'Dashboard' },
   { path: '/history', icon: History, label: 'Prediction History' },
-  { path: '/backtest', icon: TestTube2, label: 'Backtesting' },
   { path: '/model', icon: Brain, label: 'AI Model' },
-  { path: '/settings', icon: Settings, label: 'Settings' },
 ]
 
 export default function Layout({ children }) {

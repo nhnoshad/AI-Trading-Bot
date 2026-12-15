@@ -48,7 +48,7 @@ AI-Trading-Bot/
 │
 ├── web-dashboard/             # React + Tailwind Dashboard
 │   ├── src/
-│   │   ├── pages/             # Dashboard, TradeHistory, Settings, Backtesting, ModelPerformance
+│   │   ├── pages/             # Dashboard, TradeHistory, ModelPerformance
 │   │   ├── components/        # Layout
 │   │   ├── services/          # api.js
 │   │   └── store/             # useStore.js (Zustand)

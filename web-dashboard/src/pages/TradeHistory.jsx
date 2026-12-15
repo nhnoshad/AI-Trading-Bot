@@ -10,24 +10,10 @@ export default function TradeHistory() {
     const loadTrades = async () => {
       try {
         const res = await tradingApi.getTrades({ limit: 150 })
-        if (res.data && res.data.trades && res.data.trades.length > 0) {
-          setTrades(res.data.trades)
-          return
-        }
-      } catch (e) { /* fallback to sample trades */ }
-
-      const mock = Array.from({ length: 20 }, (_, i) => ({
-        id: i + 1,
-        timestamp: new Date(Date.now() - i * 3600000).toLocaleString(),
-        pair: ['EURUSD', 'GBPUSD', 'USDJPY'][i % 3],
-        direction: i % 2 === 0 ? 'BUY' : 'SELL',
-        amount: 10,
-        duration: 60,
-        result: i % 3 === 0 ? 'LOSS' : 'WIN',
-        pnl: i % 3 === 0 ? -10 : 8.5,
-        mode: i % 4 === 0 ? 'PREDICTION' : 'MANUAL'
-      }))
-      setTrades(mock)
+        setTrades(res.data?.trades || [])
+      } catch (e) {
+        setTrades([])
+      }
     }
     loadTrades()
   }, [])
@@ -91,8 +77,10 @@ export default function TradeHistory() {
           value={filter.mode}
           onChange={e => setFilter(f => ({ ...f, mode: e.target.value }))}
         >
-          <option value="ALL">All Predictions</option>
+          <option value="ALL">All Modes</option>
           <option value="PREDICTION">Prediction</option>
+          <option value="MANUAL">Manual</option>
+          <option value="AUTO">Auto</option>
         </select>
         <span className="ml-auto text-xs text-gray-500 self-center">{filtered.length} trades</span>
       </div>

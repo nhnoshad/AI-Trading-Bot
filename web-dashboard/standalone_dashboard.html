@@ -41,17 +41,8 @@
       <button onclick="switchTab('history')" id="nav-history" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#2a2a3e]/50 transition">
         <span>🎯</span> Prediction History
       </button>
-      <button onclick="switchTab('backtest')" id="nav-backtest" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#2a2a3e]/50 transition">
-        <span>🧪</span> Backtesting
-      </button>
       <button onclick="switchTab('model')" id="nav-model" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#2a2a3e]/50 transition">
-        <span>🧠</span> AI Model & 30d Learn
-      </button>
-      <button onclick="switchTab('settings')" id="nav-settings" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#2a2a3e]/50 transition">
-        <span>⚙️</span> Settings & Safety
-      </button>
-      <button onclick="switchTab('login')" id="nav-login" class="nav-btn w-full flex items-center gap-3 px-3 py-2.5 rounded-lg text-gray-400 hover:text-white hover:bg-[#2a2a3e]/50 transition">
-        <span>🔐</span> Account / OTP Login
+        <span>🧠</span> AI Model & Learning
       </button>
     </nav>
 
@@ -75,9 +66,6 @@
         </span>
       </div>
       <div class="flex items-center gap-3">
-        <button onclick="simulateLiveSignal()" class="px-3 py-1.5 bg-gradient-to-r from-[#00ff88] to-[#00d4ff] text-[#0d0d1a] font-bold rounded-lg text-xs hover:opacity-90 transition">
-          ⚡ Test Live AI Signal
-        </button>
         <div id="top-signal-pill" class="px-3 py-1 rounded-full text-xs font-bold bg-yellow-500/20 text-yellow-400">
           WAIT --%
         </div>
@@ -132,7 +120,7 @@
               </div>
               <div class="text-center my-4">
                 <div id="sig-main-text" class="text-5xl font-black text-yellow-400 tracking-widest">⏳ WAIT</div>
-                <div id="sig-entry-price" class="text-xs text-gray-400 mt-2">Entry Price: --</div>
+                <div id="sig-entry-price" class="text-xs text-gray-400 mt-2">Live Entry Price: --</div>
               </div>
               <div class="mb-4">
                 <div class="flex justify-between text-xs mb-1">
@@ -145,16 +133,8 @@
               </div>
               <div id="sig-pills" class="flex flex-wrap gap-1.5 mb-3"></div>
               <ul id="sig-reasons" class="text-xs text-gray-300 space-y-1 bg-[#0d0d1a] p-3 rounded-lg">
-                <li>• Click "⚡ Test Live AI Signal" or open Quotex with the Chrome Extension.</li>
+                <li>• Open market-qx.info with the Chrome Extension to send live signals.</li>
               </ul>
-            </div>
-            <div class="flex gap-3 mt-4 pt-3 border-t border-[#2a2a3e]">
-              <button onclick="recordSimulatedTrade('WIN')" class="flex-1 py-2 bg-green-500/20 border border-green-500/40 text-green-400 rounded-lg text-xs font-bold hover:bg-green-500/30 transition">
-                ✅ Mark Prediction WIN (+Learn)
-              </button>
-              <button onclick="recordSimulatedTrade('LOSS')" class="flex-1 py-2 bg-red-500/20 border border-red-500/40 text-red-400 rounded-lg text-xs font-bold hover:bg-red-500/30 transition">
-                ❌ Mark Prediction LOSS (+Learn)
-              </button>
             </div>
           </div>
 
@@ -224,8 +204,10 @@
               <option value="LOSS">LOSS</option>
             </select>
             <select id="flt-mode" onchange="renderTradesTable()" class="bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-1.5 text-xs text-white">
-              <option value="ALL">All Outcomes</option>
+              <option value="ALL">All Modes</option>
               <option value="PREDICTION">PREDICTION</option>
+              <option value="MANUAL">MANUAL</option>
+              <option value="AUTO">AUTO</option>
             </select>
           </div>
           <button onclick="exportTradesCsv()" class="px-4 py-1.5 bg-[#00d4ff] text-[#0d0d1a] font-bold rounded-lg text-xs hover:bg-[#00b8d4] transition">
@@ -253,84 +235,13 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 3: BACKTESTING ==================== -->
-      <section id="tab-backtest" class="hidden space-y-6">
-        <div class="bg-[#1a1a2e] rounded-xl p-6 border border-[#2a2a3e] space-y-4">
-          <h2 class="font-semibold text-[#00d4ff] text-sm">⚙️ Backtest Strategy on 35-Day Rolling Historical Data</h2>
-          <div class="grid grid-cols-2 md:grid-cols-4 gap-4">
-            <div>
-              <label class="text-xs text-gray-400 block mb-1">Market Pair</label>
-              <select id="bt-pair" class="w-full bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-2 text-xs text-white">
-                <option>EURUSD</option>
-                <option>GBPUSD</option>
-                <option>USDJPY</option>
-                <option>AUDUSD</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-xs text-gray-400 block mb-1">Timeframe</label>
-              <select id="bt-tf" class="w-full bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-2 text-xs text-white">
-                <option>1m</option>
-                <option>5m</option>
-                <option>15m</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-xs text-gray-400 block mb-1">Period</label>
-              <select id="bt-period" class="w-full bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-2 text-xs text-white">
-                <option value="30d">30 Days (1 Month)</option>
-                <option value="7d">7 Days</option>
-                <option value="90d">90 Days</option>
-              </select>
-            </div>
-            <div>
-              <label class="text-xs text-gray-400 block mb-1">Min Confidence (%)</label>
-              <input type="number" id="bt-conf" value="65" min="50" max="95" class="w-full bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-2 text-xs text-white" />
-            </div>
-          </div>
-          <button onclick="runBacktestNow()" id="bt-btn" class="w-full py-2.5 bg-[#00d4ff] text-[#0d0d1a] font-bold rounded-lg text-xs hover:bg-[#00b8d4] transition">
-            ▶ Run Backtest Simulation
-          </button>
-        </div>
-
-        <div id="bt-results-box" class="bg-[#1a1a2e] rounded-xl p-6 border border-[#2a2a3e] space-y-4">
-          <h3 class="font-semibold text-white text-sm">📊 Prediction Accuracy Backtest Results</h3>
-          <div class="grid grid-cols-2 md:grid-cols-6 gap-4 text-center">
-            <div class="bg-[#0d0d1a] p-3 rounded-lg">
-              <div class="text-xl font-bold text-green-400" id="bt-res-wr">--%</div>
-              <div class="text-[11px] text-gray-500">Win Rate</div>
-            </div>
-            <div class="bg-[#0d0d1a] p-3 rounded-lg">
-              <div class="text-xl font-bold text-white" id="bt-res-total">--</div>
-              <div class="text-[11px] text-gray-500">Predictions Evaluated</div>
-            </div>
-            <div class="bg-[#0d0d1a] p-3 rounded-lg">
-              <div class="text-xl font-bold text-green-400" id="bt-res-pnl">-- Wins</div>
-              <div class="text-[11px] text-gray-500">Net Win Score</div>
-            </div>
-            <div class="bg-[#0d0d1a] p-3 rounded-lg">
-              <div class="text-xl font-bold text-[#00d4ff]" id="bt-res-dd">--</div>
-              <div class="text-[11px] text-gray-500">Win/Loss Ratio</div>
-            </div>
-            <div class="bg-[#0d0d1a] p-3 rounded-lg">
-              <div class="text-xl font-bold text-[#00d4ff]" id="bt-res-pf">--</div>
-              <div class="text-[11px] text-gray-500">Profit Factor</div>
-            </div>
-            <div class="bg-[#0d0d1a] p-3 rounded-lg">
-              <div class="text-xl font-bold text-purple-400" id="bt-res-sr">--</div>
-              <div class="text-[11px] text-gray-500">Consistency Ratio</div>
-            </div>
-          </div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 4: AI MODEL & 30-DAY LEARNING ==================== -->
+      <!-- ==================== TAB 3: AI MODEL & LEARNING ==================== -->
       <section id="tab-model" class="hidden space-y-6">
         <div class="flex flex-wrap items-center justify-between gap-4 bg-[#1a1a2e] p-5 rounded-xl border border-[#2a2a3e]">
           <div>
-            <h2 class="font-bold text-white text-base">🧠 4-Stage Adaptive AI Engine (Fast Analyze → Measure → 35d Memory → Learn)</h2>
+            <h2 class="font-bold text-white text-base">🧠 4-Stage Adaptive AI Engine (Fast Analyze → Measure → Rolling Memory → Learn)</h2>
             <p class="text-xs text-gray-400 mt-1">
-              Saves &ge; 1 Month (35 Days) of indicator snapshots & real outcomes. Automatically shifts ensemble weights & retrains.
+              Saves indicator snapshots & real outcomes in rolling memory. Automatically shifts ensemble weights & retrains.
             </p>
           </div>
           <button onclick="triggerManualRetrain()" id="retrain-btn" class="px-4 py-2 bg-[#00d4ff] text-[#0d0d1a] font-bold rounded-lg text-xs hover:bg-[#00b8d4]">
@@ -363,10 +274,10 @@
         <!-- 35-Day Memory + Dynamic Weights -->
         <div class="grid grid-cols-1 lg:grid-cols-2 gap-6">
           <div class="bg-[#1a1a2e] p-5 rounded-xl border border-[#2a2a3e] space-y-3">
-            <h3 class="font-semibold text-[#00d4ff] text-sm">💾 35-Day (&gt;1 Month) Rolling Learning Memory</h3>
+            <h3 class="font-semibold text-[#00d4ff] text-sm">💾 Rolling Learning Memory</h3>
             <div class="grid grid-cols-3 gap-3 text-center">
               <div class="bg-[#0d0d1a] p-3 rounded-lg">
-                <div class="text-xl font-bold text-white" id="mp-mem-samples">3000</div>
+                <div class="text-xl font-bold text-white" id="mp-mem-samples">--</div>
                 <div class="text-[11px] text-gray-500">Samples Stored</div>
               </div>
               <div class="bg-[#0d0d1a] p-3 rounded-lg">
@@ -388,18 +299,26 @@
           <div class="bg-[#1a1a2e] p-5 rounded-xl border border-[#2a2a3e] space-y-3">
             <h3 class="font-semibold text-[#00d4ff] text-sm">⚖️ Outcome-Adapted Ensemble Weights</h3>
             <p class="text-xs text-gray-400">Weights automatically adjust after every trade toward the most accurate model.</p>
-            <div class="grid grid-cols-3 gap-3 text-center">
+            <div class="grid grid-cols-2 sm:grid-cols-5 gap-3 text-center">
               <div class="bg-[#0d0d1a] p-3 rounded-lg border border-green-500/20">
-                <div class="text-xl font-bold text-green-400" id="mp-w-xgb">40%</div>
+                <div class="text-xl font-bold text-green-400" id="mp-w-xgb">--%</div>
                 <div class="text-xs text-gray-400">XGBoost</div>
               </div>
               <div class="bg-[#0d0d1a] p-3 rounded-lg border border-cyan-500/20">
-                <div class="text-xl font-bold text-[#00d4ff]" id="mp-w-lgbm">35%</div>
+                <div class="text-xl font-bold text-[#00d4ff]" id="mp-w-lgbm">--%</div>
                 <div class="text-xs text-gray-400">LightGBM</div>
               </div>
+              <div class="bg-[#0d0d1a] p-3 rounded-lg border border-amber-500/20">
+                <div class="text-xl font-bold text-amber-400" id="mp-w-cb">--%</div>
+                <div class="text-xs text-gray-400">CatBoost</div>
+              </div>
               <div class="bg-[#0d0d1a] p-3 rounded-lg border border-purple-500/20">
-                <div class="text-xl font-bold text-purple-400" id="mp-w-rf">25%</div>
+                <div class="text-xl font-bold text-purple-400" id="mp-w-rf">--%</div>
                 <div class="text-xs text-gray-400">Random Forest</div>
+              </div>
+              <div class="bg-[#0d0d1a] p-3 rounded-lg border border-pink-500/20">
+                <div class="text-xl font-bold text-pink-400" id="mp-w-mlp">--%</div>
+                <div class="text-xs text-gray-400">MLP Neural Net</div>
               </div>
             </div>
           </div>
@@ -430,64 +349,6 @@
         </div>
       </section>
 
-      <!-- ==================== TAB 5: SETTINGS ==================== -->
-      <section id="tab-settings" class="hidden max-w-2xl space-y-6">
-        <div class="bg-[#1a1a2e] rounded-xl p-6 border border-[#2a2a3e] space-y-4">
-          <h2 class="font-semibold text-[#00d4ff] text-sm">🛡️ AI Prediction & Safety Controls</h2>
-          <div class="space-y-3 text-xs">
-            <div class="flex justify-between items-center">
-              <label class="text-gray-300">Default Prediction Duration (seconds)</label>
-              <input type="number" id="set-duration" value="60" class="bg-[#0d0d1a] border border-[#2a2a3e] rounded px-3 py-1.5 text-white w-32" />
-            </div>
-            <div class="flex justify-between items-center">
-              <label class="text-gray-300">Minimum Confidence Threshold (%)</label>
-              <input type="number" id="set-conf" value="65" min="50" max="95" class="bg-[#0d0d1a] border border-[#2a2a3e] rounded px-3 py-1.5 text-white w-32" />
-            </div>
-            <div class="flex justify-between items-center">
-              <label class="text-gray-300">Max Predictions Evaluated Per Hour</label>
-              <input type="number" id="set-maxhr" value="15" class="bg-[#0d0d1a] border border-[#2a2a3e] rounded px-3 py-1.5 text-white w-32" />
-            </div>
-            <div class="flex justify-between items-center">
-              <label class="text-gray-300">Max Consecutive Losses (Auto-Pause Alert)</label>
-              <input type="number" id="set-maxloss" value="3" class="bg-[#0d0d1a] border border-[#2a2a3e] rounded px-3 py-1.5 text-white w-32" />
-            </div>
-            <div class="flex justify-between items-center">
-              <label class="text-gray-300">Minimum Win Rate Target (%)</label>
-              <input type="number" id="set-minwinrate" value="60" min="50" max="90" class="bg-[#0d0d1a] border border-[#2a2a3e] rounded px-3 py-1.5 text-white w-32" />
-            </div>
-          </div>
-          <button onclick="saveDashboardSettings()" class="w-full py-2 bg-green-500 text-[#0d0d1a] font-bold rounded-lg text-xs hover:bg-green-400 transition">
-            💾 Save Settings
-          </button>
-          <div id="settings-saved-msg" class="hidden text-center text-xs text-green-400">✅ Settings saved locally!</div>
-        </div>
-      </section>
-
-      <!-- ==================== TAB 6: LOGIN / OTP ==================== -->
-      <section id="tab-login" class="hidden max-w-md mx-auto space-y-4">
-        <div class="bg-[#1a1a2e] rounded-xl p-6 border border-[#2a2a3e] space-y-4">
-          <div class="text-center">
-            <div class="text-3xl mb-1">🔐</div>
-            <h2 class="font-bold text-[#00d4ff]">Account Login & OTP Verification</h2>
-          </div>
-          <div>
-            <label class="text-xs text-gray-400 block mb-1">Email</label>
-            <input type="email" value="trader@antigravity.ai" class="w-full bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-2 text-xs text-white" />
-          </div>
-          <div>
-            <label class="text-xs text-gray-400 block mb-1">Password</label>
-            <input type="password" value="password123" class="w-full bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-2 text-xs text-white" />
-          </div>
-          <div>
-            <label class="text-xs text-gray-400 block mb-1">6-Digit OTP Code</label>
-            <input type="text" value="123456" maxlength="6" class="w-full bg-[#0d0d1a] border border-[#2a2a3e] rounded-lg px-3 py-2 text-xs font-mono tracking-widest text-white" />
-          </div>
-          <button onclick="alert('✅ Authenticated! Session active.'); switchTab('dashboard');" class="w-full py-2.5 bg-gradient-to-r from-[#00ff88] to-[#00d4ff] text-[#0d0d1a] font-bold rounded-lg text-xs">
-            Verify OTP & Sign In
-          </button>
-        </div>
-      </section>
-
     </main>
   </div>
 
@@ -499,7 +360,7 @@
     let lastSignalObj = null;
 
     function switchTab(tab) {
-      ['dashboard', 'history', 'backtest', 'model', 'settings', 'login'].forEach(t => {
+      ['dashboard', 'history', 'model'].forEach(t => {
         document.getElementById('tab-' + t).classList.add('hidden');
         document.getElementById('nav-' + t).classList.remove('active');
       });
@@ -508,15 +369,11 @@
       const titles = {
         dashboard: 'AI Prediction & Accuracy Dashboard',
         history: 'Prediction Outcome History & Verification',
-        backtest: 'Prediction Accuracy Backtest Simulator',
-        model: 'AI Model Performance & 35-Day Continuous Learning',
-        settings: 'AI Prediction & Safety Controls',
-        login: 'Account Authentication'
+        model: 'AI Model Performance & Continuous Learning'
       };
       document.getElementById('page-title').textContent = titles[tab] || 'Dashboard';
       if (tab === 'model') loadModelPerformance();
       if (tab === 'history') loadTrades();
-      if (tab === 'backtest') runBacktestNow();
     }
 
     async function refreshAll() {
@@ -600,11 +457,11 @@
       const durText = dur >= 60 ? `${Math.round(dur / 60)}m (${dur}s)` : `${dur}s`;
       const candlePosTxt = sig.current_candle ? ` • ${sig.current_candle.achieved_position}` : '';
 
-      document.getElementById('sig-pair-tf').textContent = `${sig.pair || 'EURUSD'} | ${sig.timeframe || '1m'} | ⏱️ ${durText}`;
-      document.getElementById('sig-entry-price').textContent = `Live Entry Price: ${sig.entry_price || 1.0854}${candlePosTxt}`;
+      document.getElementById('sig-pair-tf').textContent = `${sig.pair || '--'} | ${sig.timeframe || '1m'} | ⏱️ ${durText}`;
+      document.getElementById('sig-entry-price').textContent = `Live Entry Price: ${sig.entry_price ?? '--'}${candlePosTxt}`;
       document.getElementById('sig-conf-text').textContent = `${Number(sig.confidence || 0).toFixed(1)}%`;
       document.getElementById('sig-conf-bar').style.width = `${sig.confidence || 0}%`;
-      document.getElementById('fast-ai-badge').textContent = `⚡ Fast Analyze: ${sig.analysis_ms || 4.1}ms`;
+      document.getElementById('fast-ai-badge').textContent = `⚡ Fast Analyze: ${sig.analysis_ms ?? '--'}ms`;
 
       const topPill = document.getElementById('top-signal-pill');
       topPill.textContent = `${s} ${Number(sig.confidence || 0).toFixed(1)}%`;
@@ -634,7 +491,7 @@
     function renderRecentSignals(sigs) {
       const tbody = document.getElementById('recent-signals-tbody');
       if (!sigs.length) {
-        tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-4 text-center text-gray-500">No signals yet. Click "⚡ Test Live AI Signal" above!</td></tr>`;
+        tbody.innerHTML = `<tr><td colspan="8" class="px-4 py-4 text-center text-gray-500">No signals yet. Open market-qx.info with the Chrome Extension to start.</td></tr>`;
         return;
       }
       tbody.innerHTML = sigs.map(s => `
@@ -645,7 +502,7 @@
           <td class="px-4 py-2 font-bold ${s.signal === 'BUY' ? 'text-green-400' : s.signal === 'SELL' ? 'text-red-400' : 'text-yellow-400'}">${s.signal}</td>
           <td class="px-4 py-2">${Number(s.confidence || 0).toFixed(1)}%</td>
           <td class="px-4 py-2">${s.entry_price}</td>
-          <td class="px-4 py-2 text-[#00d4ff]">${s.analysis_ms || 4.2}ms</td>
+          <td class="px-4 py-2 text-[#00d4ff]">${s.analysis_ms ?? '--'}ms</td>
           <td class="px-4 py-2 font-bold ${s.verified_outcome === 'WIN' ? 'text-green-400' : s.verified_outcome === 'LOSS' ? 'text-red-400' : 'text-gray-500'}">${s.verified_outcome || 'PENDING'}</td>
         </tr>
       `).join('');
@@ -661,7 +518,13 @@
             score += diff;
             return score;
           })
-        : [0, 1, 2, 1, 2, 3, 4, 3, 4, 5, 6];
+        : [];
+      const eqSummary = document.getElementById('eq-summary');
+      if (pts.length < 2) {
+        svg.innerHTML = '';
+        if (eqSummary) eqSummary.textContent = 'No evaluated predictions yet';
+        return;
+      }
       const minV = Math.min(-2, ...pts);
       const maxV = Math.max(5, ...pts);
       const range = (maxV - minV) || 5;
@@ -682,58 +545,6 @@
         eqEl.textContent = `Net Score: ${lastVal >= 0 ? '+' : ''}${lastVal} Wins | Past ${pts.length} Outcomes`;
         eqEl.className = 'text-xs font-bold ' + (lastVal >= 0 ? 'text-green-400' : 'text-red-400');
       }
-    }
-
-    async function simulateLiveSignal() {
-      const candles = [];
-      let p = 1.0850 + (Math.random() - 0.5) * 0.005;
-      for (let i = 0; i < 80; i++) {
-        const o = p;
-        const c = p + Math.sin(i / 4) * 0.0005 + (Math.random() - 0.48) * 0.0004;
-        candles.push({
-          open: Number(o.toFixed(5)),
-          high: Number((Math.max(o, c) + 0.0002).toFixed(5)),
-          low: Number((Math.min(o, c) - 0.0002).toFixed(5)),
-          close: Number(c.toFixed(5)),
-          volume: 1200
-        });
-        p = c;
-      }
-      const pairs = ['EURUSD', 'GBPUSD', 'USDJPY', 'AUDUSD'];
-      const pair = pairs[Math.floor(Math.random() * pairs.length)];
-      const resp = await fetch(API_BASE + '/api/predict', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ candles, timeframe: '1m', pair, min_confidence: 55 })
-      });
-      if (resp.ok) {
-        const data = await resp.json();
-        updateLiveSignalUI(data);
-        await refreshAll();
-      }
-    }
-
-    async function recordSimulatedTrade(result) {
-      if (!lastSignalObj) {
-        await simulateLiveSignal();
-      }
-      const sig = lastSignalObj || { signal_id: null, pair: 'EURUSD', signal: 'BUY', entry_price: 1.0854 };
-      const dir = sig.signal === 'SELL' ? 'SELL' : 'BUY';
-      await fetch(API_BASE + '/api/log-trade', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          signal_id: sig.signal_id || sig.id || null,
-          pair: sig.pair || 'EURUSD',
-          direction: dir,
-          amount: 1.0,
-          duration: 60,
-          entry_price: sig.entry_price || 1.0854,
-          result,
-          mode: 'PREDICTION'
-        })
-      });
-      await refreshAll();
     }
 
     async function loadTrades() {
@@ -792,9 +603,17 @@
     }
 
     function exportTradesCsv() {
-      if (!allTrades.length) return alert('No outcomes to export.');
+      const fp = document.getElementById('flt-pair').value;
+      const fr = document.getElementById('flt-result').value;
+      const fm = document.getElementById('flt-mode').value;
+      const rowsData = allTrades.filter(t =>
+        (fp === 'ALL' || t.pair === fp) &&
+        (fr === 'ALL' || t.result === fr) &&
+        (fm === 'ALL' || t.mode === fm)
+      );
+      if (!rowsData.length) return alert('No outcomes to export.');
       const headers = ['ID', 'Timestamp', 'Pair', 'Prediction', 'Duration', 'EntryPrice', 'ExitPrice', 'Outcome', 'Mode'];
-      const rows = allTrades.map(t => [t.id, t.timestamp, t.pair, t.direction, t.duration, t.entry_price, t.exit_price ?? '', t.result, t.mode]);
+      const rows = rowsData.map(t => [t.id, t.timestamp, t.pair, t.direction, t.duration, t.entry_price, t.exit_price ?? '', t.result, t.mode]);
       const csv = [headers.join(','), ...rows.map(r => r.join(','))].join('\n');
       const blob = new Blob([csv], { type: 'text/csv' });
       const a = document.createElement('a');
@@ -803,63 +622,29 @@
       a.click();
     }
 
-    async function runBacktestNow() {
-      const payload = {
-        pair: document.getElementById('bt-pair').value,
-        timeframe: document.getElementById('bt-tf').value,
-        period: document.getElementById('bt-period').value,
-        confidence_threshold: parseFloat(document.getElementById('bt-conf').value || 65),
-        trade_amount: 1.0
-      };
-      const resp = await fetch(API_BASE + '/api/backtest', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload)
-      });
-      if (resp.ok) {
-        const r = await resp.json();
-        if (r.status === 'no_data') {
-          document.getElementById('bt-res-wr').textContent = 'No data';
-          document.getElementById('bt-res-total').textContent = '0';
-          document.getElementById('bt-res-pnl').textContent = '--';
-          document.getElementById('bt-res-dd').textContent = '--';
-          document.getElementById('bt-res-pf').textContent = '--';
-          document.getElementById('bt-res-sr').textContent = '--';
-          return;
-        }
-        const wins = Math.round((r.total_trades || 0) * (r.win_rate || 0) / 100);
-        const losses = (r.total_trades || 0) - wins;
-        const netWins = wins - losses;
-        const ratio = losses > 0 ? (wins / losses).toFixed(2) : (wins > 0 ? wins.toFixed(1) : '1.00');
-
-        document.getElementById('bt-res-wr').textContent = r.win_rate + '%';
-        document.getElementById('bt-res-total').textContent = r.total_trades;
-        document.getElementById('bt-res-pnl').textContent = (netWins >= 0 ? '+' : '') + netWins + ' Wins';
-        document.getElementById('bt-res-dd').textContent = ratio + 'x';
-        document.getElementById('bt-res-pf').textContent = r.profit_factor || ratio;
-        document.getElementById('bt-res-sr').textContent = r.sharpe_ratio || 'Good';
-      }
-    }
-
     async function loadModelPerformance() {
-      const resp = await fetch(API_BASE + '/api/model-performance');
-      if (!resp.ok) return;
-      const p = await resp.json();
-      document.getElementById('mp-acc').textContent = p.overall_accuracy + '%';
-      document.getElementById('mp-prec').textContent = p.precision + '%';
-      document.getElementById('mp-rec').textContent = p.recall + '%';
-      document.getElementById('mp-f1').textContent = p.f1_score + '%';
+      try {
+        const resp = await fetch(API_BASE + '/api/model-performance');
+        if (!resp.ok) return;
+        const p = await resp.json();
+        document.getElementById('mp-acc').textContent = p.overall_accuracy + '%';
+        document.getElementById('mp-prec').textContent = p.precision + '%';
+        document.getElementById('mp-rec').textContent = p.recall + '%';
+        document.getElementById('mp-f1').textContent = p.f1_score + '%';
 
-      document.getElementById('mp-mem-samples').textContent = p.memory_buffer?.total_samples_stored || 3000;
-      document.getElementById('mp-mem-days').textContent = (p.memory_buffer?.retention_days || 90) + ' Days';
-      document.getElementById('mp-mem-verified').textContent = p.rolling_accuracy?.live_verified_count || 0;
-      document.getElementById('mp-r24').textContent = (p.rolling_accuracy?.last_24h || p.overall_accuracy) + '%';
-      document.getElementById('mp-r7').textContent = (p.rolling_accuracy?.last_7d || p.overall_accuracy) + '%';
-      document.getElementById('mp-r30').textContent = (p.rolling_accuracy?.last_30d || p.overall_accuracy) + '%';
+        document.getElementById('mp-mem-samples').textContent = p.memory_buffer?.total_samples_stored ?? '--';
+        document.getElementById('mp-mem-days').textContent = (p.memory_buffer?.retention_days ?? '--') + ' Days';
+        document.getElementById('mp-mem-verified').textContent = p.rolling_accuracy?.live_verified_count ?? '--';
+        document.getElementById('mp-r24').textContent = (p.rolling_accuracy?.last_24h ?? p.overall_accuracy ?? '--') + '%';
+        document.getElementById('mp-r7').textContent = (p.rolling_accuracy?.last_7d ?? p.overall_accuracy ?? '--') + '%';
+        document.getElementById('mp-r30').textContent = (p.rolling_accuracy?.last_30d ?? p.overall_accuracy ?? '--') + '%';
 
-      document.getElementById('mp-w-xgb').textContent = Math.round((p.dynamic_weights?.xgb || 0.4) * 100) + '%';
-      document.getElementById('mp-w-lgbm').textContent = Math.round((p.dynamic_weights?.lgbm || 0.35) * 100) + '%';
-      document.getElementById('mp-w-rf').textContent = Math.round((p.dynamic_weights?.rf || 0.25) * 100) + '%';
+        const fmtW = (v) => (v === undefined || v === null) ? '--%' : Math.round(v * 100) + '%';
+        document.getElementById('mp-w-xgb').textContent = fmtW(p.dynamic_weights?.xgb);
+        document.getElementById('mp-w-lgbm').textContent = fmtW(p.dynamic_weights?.lgbm);
+        document.getElementById('mp-w-cb').textContent = fmtW(p.dynamic_weights?.cb);
+        document.getElementById('mp-w-rf').textContent = fmtW(p.dynamic_weights?.rf);
+        document.getElementById('mp-w-mlp').textContent = fmtW(p.dynamic_weights?.mlp);
 
       const subTbody = document.getElementById('mp-submodels-tbody');
       subTbody.innerHTML = (p.sub_models || []).map(m => `
@@ -884,18 +669,25 @@
           </div>
         </div>
       `).join('');
+      } catch (e) {
+        console.error('Failed to load model performance', e);
+      }
     }
 
     async function triggerManualRetrain() {
       const btn = document.getElementById('retrain-btn');
       const alertBox = document.getElementById('retrain-alert');
-      btn.textContent = '⏳ Retraining on 35-Day Memory...';
+      btn.textContent = '⏳ Retraining on Rolling Memory...';
       btn.disabled = true;
       try {
         const resp = await fetch(API_BASE + '/api/retrain', { method: 'POST' });
         const data = await resp.json();
         const d = data.details || {};
-        alertBox.textContent = `✅ Retraining Complete! Model v${d.version} deployed | Accuracy: ${d.new_accuracy}% on ${d.samples_used} samples (${d.elapsed_sec}s)`;
+        if (data.status === 'completed') {
+          alertBox.textContent = `✅ Retraining Complete! Model v${d.version} deployed | Accuracy: ${d.new_accuracy}% on ${d.samples_used} samples (${d.elapsed_sec}s)`;
+        } else {
+          alertBox.textContent = `⚠️ Retrain did not deploy a new model: ${d.reason || d.message || data.status}`;
+        }
         alertBox.classList.remove('hidden');
         await loadModelPerformance();
         await refreshAll();
@@ -906,12 +698,6 @@
         btn.textContent = '🔄 Retrain Now on 1-Month Memory';
         btn.disabled = false;
       }
-    }
-
-    function saveDashboardSettings() {
-      const msg = document.getElementById('settings-saved-msg');
-      msg.classList.remove('hidden');
-      setTimeout(() => msg.classList.add('hidden'), 3000);
     }
 
     refreshAll();
