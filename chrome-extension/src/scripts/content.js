@@ -1261,6 +1261,14 @@
       // High-efficiency payload: 120 candles gives complete depth for 50-SMA/21-EMA/14-RSI without bloating IPC
       const reqCount = 120;
       const candles = buildCandleWindowForPair(currentPair, reqCount);
+      if (!candles.length) {
+        // No real candle yet (page still loading ticks). An empty list fails
+        // backend validation with 422, so wait instead of sending it.
+        showOverlayNotice('⏳ Waiting for live price...');
+        if (callback) callback({ error: 'No candles yet', pair: currentPair });
+        resolve(null);
+        return;
+      }
       const tfSec = getEffectiveTimeframeSeconds();
       const payload = {
         candles,
