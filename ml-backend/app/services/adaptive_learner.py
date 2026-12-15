@@ -766,7 +766,9 @@ class AdaptiveLearner:
                 activation='relu',
                 solver='adam',
                 alpha=0.005,
-                batch_size=64,
+                # 'auto' = min(200, n_samples). A fixed 64 triggers a sklearn
+                # warning on every single-row partial_fit after this retrain.
+                batch_size='auto',
                 learning_rate='adaptive',
                 learning_rate_init=0.002,
                 max_iter=300,
@@ -819,7 +821,8 @@ class AdaptiveLearner:
                 self.weights.get('mlp', 0.22)
             ]
 
-        meta_model = LogisticRegression(C=1.5, penalty='l2', solver='lbfgs', max_iter=250, random_state=42)
+        # penalty='l2' is the sklearn default; passing it is deprecated in 1.8+.
+        meta_model = LogisticRegression(C=1.5, solver='lbfgs', max_iter=250, random_state=42)
         meta_model.fit(meta_X_train, y_train)
 
         ensemble = VotingClassifier(
@@ -916,6 +919,7 @@ class AdaptiveLearner:
             deployed = True
 
             self.mlp_model = mlp
+            self.mlp_model.batch_size = 'auto'
             self.scaler = scaler
             self.meta_model = meta_model
             try:

@@ -259,7 +259,8 @@ def train_models(X_train, y_train, sample_weight=None):
         estimators = [('xgb', xgb), ('lgbm', lgbm), ('rf', rf), ('mlp', mlp)]
         weights = [0.30, 0.28, 0.20, 0.22]
 
-    meta_model = LogisticRegression(C=1.5, penalty='l2', solver='lbfgs', max_iter=250, random_state=42)
+    # penalty='l2' is the sklearn default; passing it is deprecated in 1.8+.
+    meta_model = LogisticRegression(C=1.5, solver='lbfgs', max_iter=250, random_state=42)
     meta_model.fit(meta_X, y_train)
 
     ensemble = VotingClassifier(
